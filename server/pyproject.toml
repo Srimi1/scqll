@@ -1,0 +1,15 @@
+[project]
+name = "flowframe-service"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+ "fastapi[standard]>=0.115", "sqlalchemy>=2.0", "psycopg[binary]>=3.2",
+ "celery[redis]>=5.5", "boto3>=1.38", "cryptography>=45", "argon2-cffi>=23",
+ "httpx>=0.28", "pillow>=11", "itsdangerous>=2.2"
+]
+[dependency-groups]
+dev = ["pytest>=8", "ruff"]
+[project.optional-dependencies]
+ai = ["torch", "transformers", "accelerate", "diffusers", "safetensors","mediapipe>=0.10.21","numpy","torchvision"]
+[tool.pytest.ini_options]
+pythonpath = ["."]

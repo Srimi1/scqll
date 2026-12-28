@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!api.py
+!worker.py
+!pyproject.toml
+!uv.lock

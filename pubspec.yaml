@@ -1,0 +1,154 @@
+name: flowframe
+description: A local-first carousel studio for iPhone and Android.
+version: 0.1.0+1
+publish_to: none
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.14.0
+  flutter_riverpod: ^3.2.0
+  drift: ^2.31.0
+  sqlite3: ^3.1.0
+  path_provider: ^2.1.5
+  image_picker: ^1.2.1
+  share_plus: ^13.0.0
+  gal: ^3.0.2
+  image: ^4.5.4
+  video_player: ^2.11.0
+  ffmpeg_kit_flutter_new_min_gpl: ^4.0.2
+  flutter_onnxruntime: ^1.10.0
+  url_launcher: ^6.3.2
+  flutter_secure_storage: ^10.0.0
+  http: ^1.5.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/u2netp.onnx
+    - LICENSE
+    - assets/fonts/BebasNeue/OFL.txt
+    - assets/fonts/Anton/OFL.txt
+    - assets/fonts/ArchivoBlack/OFL.txt
+    - assets/fonts/AbrilFatface/OFL.txt
+    - assets/fonts/AmaticSC/OFL.txt
+    - assets/fonts/Barlow/OFL.txt
+    - assets/fonts/Caveat/OFL.txt
+    - assets/fonts/Comfortaa/OFL.txt
+    - assets/fonts/CormorantGaramond/OFL.txt
+    - assets/fonts/DancingScript/OFL.txt
+    - assets/fonts/DMSerifDisplay/OFL.txt
+    - assets/fonts/Fraunces/OFL.txt
+    - assets/fonts/Fredoka/OFL.txt
+    - assets/fonts/GreatVibes/OFL.txt
+    - assets/fonts/IndieFlower/OFL.txt
+    - assets/fonts/JosefinSans/OFL.txt
+    - assets/fonts/Lora/OFL.txt
+    - assets/fonts/Manrope/OFL.txt
+    - assets/fonts/Montserrat/OFL.txt
+    - assets/fonts/Outfit/OFL.txt
+    - assets/fonts/Pacifico/OFL.txt
+    - assets/fonts/PlayfairDisplay/OFL.txt
+    - assets/fonts/Poppins/OFL.txt
+    - assets/fonts/Quicksand/OFL.txt
+    - assets/fonts/Righteous/OFL.txt
+    - assets/fonts/Sacramento/OFL.txt
+    - assets/fonts/SpaceGrotesk/OFL.txt
+    - assets/fonts/SpaceMono/OFL.txt
+    - assets/fonts/Syne/OFL.txt
+    - assets/fonts/Unbounded/OFL.txt
+  fonts:
+    - family: BebasNeue
+      fonts:
+        - asset: assets/fonts/BebasNeue/font.ttf
+    - family: Anton
+      fonts:
+        - asset: assets/fonts/Anton/font.ttf
+    - family: ArchivoBlack
+      fonts:
+        - asset: assets/fonts/ArchivoBlack/font.ttf
+    - family: AbrilFatface
+      fonts:
+        - asset: assets/fonts/AbrilFatface/font.ttf
+    - family: AmaticSC
+      fonts:
+        - asset: assets/fonts/AmaticSC/font.ttf
+    - family: Barlow
+      fonts:
+        - asset: assets/fonts/Barlow/font.ttf
+    - family: Caveat
+      fonts:
+        - asset: assets/fonts/Caveat/font.ttf
+    - family: Comfortaa
+      fonts:
+        - asset: assets/fonts/Comfortaa/font.ttf
+    - family: CormorantGaramond
+      fonts:
+        - asset: assets/fonts/CormorantGaramond/font.ttf
+    - family: DancingScript
+      fonts:
+        - asset: assets/fonts/DancingScript/font.ttf
+    - family: DMSerifDisplay
+      fonts:
+        - asset: assets/fonts/DMSerifDisplay/font.ttf
+    - family: Fraunces
+      fonts:
+        - asset: assets/fonts/Fraunces/font.ttf
+    - family: Fredoka
+      fonts:
+        - asset: assets/fonts/Fredoka/font.ttf
+    - family: GreatVibes
+      fonts:
+        - asset: assets/fonts/GreatVibes/font.ttf
+    - family: IndieFlower
+      fonts:
+        - asset: assets/fonts/IndieFlower/font.ttf
+    - family: JosefinSans
+      fonts:
+        - asset: assets/fonts/JosefinSans/font.ttf
+    - family: Lora
+      fonts:
+        - asset: assets/fonts/Lora/font.ttf
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope/font.ttf
+    - family: Montserrat
+      fonts:
+        - asset: assets/fonts/Montserrat/font.ttf
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit/font.ttf
+    - family: Pacifico
+      fonts:
+        - asset: assets/fonts/Pacifico/font.ttf
+    - family: PlayfairDisplay
+      fonts:
+        - asset: assets/fonts/PlayfairDisplay/font.ttf
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins/font.ttf
+    - family: Quicksand
+      fonts:
+        - asset: assets/fonts/Quicksand/font.ttf
+    - family: Righteous
+      fonts:
+        - asset: assets/fonts/Righteous/font.ttf
+    - family: Sacramento
+      fonts:
+        - asset: assets/fonts/Sacramento/font.ttf
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk/font.ttf
+    - family: SpaceMono
+      fonts:
+        - asset: assets/fonts/SpaceMono/font.ttf
+    - family: Syne
+      fonts:
+        - asset: assets/fonts/Syne/font.ttf
+    - family: Unbounded
+      fonts:
+        - asset: assets/fonts/Unbounded/font.ttf

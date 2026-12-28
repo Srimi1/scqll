@@ -1,0 +1,45 @@
+name: flowframe
+x-base: &base
+  build: .
+  env_file: .env
+  restart: unless-stopped
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      POSTGRES_DB: studio
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U studio]
+      interval: 5s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [queue:/data]
+  api:
+    <<: *base
+    ports: ["127.0.0.1:8000:8000"]
+  worker:
+    <<: *base
+    command: ["celery", "-A", "worker:celery", "worker", "-B", "--concurrency=2", "--schedule=/tmp/beat"]
+  ai:
+    <<: *base
+    profiles: [ai]
+    build:
+      context: .
+      args: { AI: "true" }
+    gpus: all
+    volumes: ["${HF_CACHE:-./models}:/models:ro"]
+    environment:
+      HF_HOME: /models
+      HF_HUB_OFFLINE: "1"
+    command: ["celery", "-A", "worker:celery", "worker", "-Q", "ai", "--pool=solo"]
+volumes:
+  database:
+  queue:
