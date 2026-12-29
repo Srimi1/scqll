@@ -6,9 +6,10 @@ import 'scene.dart';
 
 class Drafts extends GeneratedDatabase {
   final Directory root;
+  final _deletions = <String, Future<void>>{};
   Drafts(this.root) : super(NativeDatabase(File('${root.path}/studio.sqlite')));
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
   @override
   Iterable<TableInfo> get allTables => const [];
   @override
@@ -18,8 +19,160 @@ class Drafts extends GeneratedDatabase {
         'CREATE TABLE drafts (id TEXT PRIMARY KEY, modified INTEGER, document TEXT, previous TEXT)',
       );
       await customStatement('CREATE TABLE favorites (id TEXT PRIMARY KEY)');
+      await _createRecoveryTables();
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) await _createRecoveryTables();
     },
   );
+
+  Future<void> _createRecoveryTables() async {
+    await customStatement(
+      'CREATE TABLE pending_deletions (id TEXT PRIMARY KEY)',
+    );
+    await customStatement('''
+      CREATE TABLE pending_pick (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        draft_id TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        original_document TEXT,
+        files TEXT
+      )
+    ''');
+  }
+
+  Future<({Json destination, List<Json> files})?> pendingPick() async {
+    final row = await customSelect(
+      'SELECT destination, files FROM pending_pick WHERE singleton=1',
+    ).getSingleOrNull();
+    if (row == null) return null;
+    return (
+      destination: jsonDecode(row.read<String>('destination')) as Json,
+      files: (jsonDecode(row.readNullable<String>('files') ?? '[]') as List)
+          .cast<Json>(),
+    );
+  }
+
+  Future<void> recordPick(String id, Json destination) => transaction(() async {
+    if (await pendingPick() != null) {
+      throw StateError('Finish or discard the recovered selection from Home.');
+    }
+    await customStatement(
+      '''
+      INSERT INTO pending_pick (singleton, draft_id, destination, original_document)
+      VALUES (1, ?, ?, (SELECT document FROM drafts WHERE id=?))
+      ''',
+      [id, jsonEncode(destination), id],
+    );
+  });
+
+  Future<void> recordPickedFiles(String id, List<Json> files) =>
+      customStatement('UPDATE pending_pick SET files=? WHERE draft_id=?', [
+        jsonEncode(files),
+        id,
+      ]);
+
+  Future<void> _forgetPick(String id) =>
+      customStatement('DELETE FROM pending_pick WHERE draft_id=?', [id]);
+
+  Future<void> forgetPick(String id) async {
+    await _forgetPick(id);
+    await _deletePickFiles(pickerFolder(id));
+  }
+
+  Future<void> discardPicker() async {
+    final row = await customSelect(
+      'SELECT draft_id FROM pending_pick WHERE singleton=1',
+    ).getSingleOrNull();
+    if (row == null) return;
+    final id = row.read<String>('draft_id');
+    await _forgetPick(id);
+    if (int.tryParse(id) != null) await _deletePickFiles(pickerFolder(id));
+  }
+
+  Future<void> checkPickDestination(String id) async {
+    final changed = await customSelect(
+      '''
+      SELECT draft_id FROM pending_pick
+      WHERE draft_id=? AND original_document IS NOT (
+        SELECT document FROM drafts WHERE id=?
+      )
+      ''',
+      variables: [Variable(id), Variable(id)],
+    ).getSingleOrNull();
+    if (changed != null) {
+      throw StateError(
+        'This draft has changed. Discard the recovered selection to keep your edits.',
+      );
+    }
+  }
+
+  /// Persist the imported layers and acknowledge the picker in one transaction.
+  Future<void> finishPickedDraft(Project doc) async {
+    await transaction(() async {
+      await checkPickDestination(doc.id);
+      await save(doc);
+      await _forgetPick(doc.id);
+    });
+    await _deletePickFiles(pickerFolder(doc.id));
+  }
+
+  Directory get _pickerRoot => Directory('${root.path}/pending-media');
+
+  Directory pickerFolder(String id) =>
+      Directory('${_pickerRoot.path}/${int.parse(id)}');
+
+  Future<void> _deletePickFiles(Directory dir) async {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } on FileSystemException {
+      // Interrupted cleanup is retried by prunePickerFiles on startup.
+    }
+  }
+
+  Future<void> prunePickerFiles() async {
+    try {
+      if (!await _pickerRoot.exists()) return;
+      final row = await customSelect(
+        'SELECT draft_id FROM pending_pick WHERE singleton=1',
+      ).getSingleOrNull();
+      final active = row?.read<String>('draft_id');
+      await for (final dir in _pickerRoot.list(followLinks: false)) {
+        if (dir is Directory &&
+            dir.path.split(Platform.pathSeparator).last != active) {
+          await _deletePickFiles(dir);
+        }
+      }
+    } on FileSystemException {
+      // Missing cache or a filesystem error must not block recovery.
+    }
+  }
+
+  /// Run once at launch before opening editors. Stages are never draft assets.
+  Future<void> pruneInterruptedImports() async {
+    try {
+      await for (final entry in root.list(followLinks: false)) {
+        if (entry is! Directory) continue;
+        final name = entry.path.split(Platform.pathSeparator).last;
+        if (name.startsWith('.fold-import-')) {
+          await _deletePickFiles(entry);
+        } else if (RegExp(r'^[0-9]+$').hasMatch(name)) {
+          await for (final child in entry.list(followLinks: false)) {
+            if (child is Directory &&
+                child.path
+                    .split(Platform.pathSeparator)
+                    .last
+                    .startsWith('.import-')) {
+              await _deletePickFiles(child);
+            }
+          }
+        }
+      }
+    } on FileSystemException {
+      // A missing data directory or a failed cleanup does not block launch.
+    }
+  }
+
   Future<Map<String, Json>> styles() async {
     await customStatement(
       'CREATE TABLE IF NOT EXISTS personal_styles (name TEXT PRIMARY KEY, data TEXT NOT NULL)',
@@ -45,7 +198,7 @@ class Drafts extends GeneratedDatabase {
   );
   Future<List<Project>> list() async {
     final rows = await customSelect(
-      'SELECT * FROM drafts ORDER BY modified DESC',
+      'SELECT * FROM drafts WHERE id NOT IN (SELECT id FROM pending_deletions) ORDER BY modified DESC',
     ).get();
     final projects = <Project>[];
     for (final r in rows) {
@@ -71,6 +224,14 @@ class Drafts extends GeneratedDatabase {
     [id],
   );
   Directory folder(String id) => Directory('${root.path}/${int.parse(id)}');
+
+  Future<bool> contains(String id) async =>
+      await customSelect(
+        'SELECT id FROM drafts WHERE id=?',
+        variables: [Variable(id)],
+      ).getSingleOrNull() !=
+      null;
+
   Future<Project> copyPhotos(
     Project source, {
     required bool freeform,
@@ -109,9 +270,46 @@ class Drafts extends GeneratedDatabase {
     }
   }
 
-  Future<void> remove(String id) async {
-    await customStatement('DELETE FROM drafts WHERE id=?', [id]);
+  Future<void> remove(String id) {
     final dir = folder(id);
+    return _deletions.putIfAbsent(id, () async {
+      try {
+        await transaction(() async {
+          await customStatement(
+            'INSERT OR IGNORE INTO pending_deletions VALUES (?)',
+            [id],
+          );
+          await _forgetPick(id);
+        });
+        await removeDraftMedia(dir);
+        await removeDraftMedia(pickerFolder(id));
+        await transaction(() async {
+          await customStatement('DELETE FROM drafts WHERE id=?', [id]);
+          await customStatement('DELETE FROM pending_deletions WHERE id=?', [
+            id,
+          ]);
+        });
+      } finally {
+        _deletions.remove(id);
+      }
+    });
+  }
+
+  Future<void> removeDraftMedia(Directory dir) async {
     if (await dir.exists()) await dir.delete(recursive: true);
+  }
+
+  /// Retry interrupted deletions without preventing access to other drafts.
+  Future<int> retryDeletions() async {
+    final rows = await customSelect('SELECT id FROM pending_deletions').get();
+    var remaining = 0;
+    for (final row in rows) {
+      try {
+        await remove(row.read<String>('id'));
+      } catch (_) {
+        remaining++;
+      }
+    }
+    return remaining;
   }
 }

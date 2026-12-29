@@ -8,6 +8,7 @@ import 'catalog.dart';
 import 'drafts.dart';
 import 'ui.dart';
 import 'media.dart';
+import 'picker_recovery.dart';
 import 'export.dart';
 import 'fonts.dart';
 import 'online.dart';
@@ -19,7 +20,14 @@ class Editor extends StatefulWidget {
   final Project project;
   final Drafts drafts;
   final String? mode;
-  const Editor(this.project, this.drafts, {super.key, this.mode});
+  final RecoveredMedia? recovered;
+  const Editor(
+    this.project,
+    this.drafts, {
+    super.key,
+    this.mode,
+    this.recovered,
+  });
   @override
   State<Editor> createState() => _Editor();
 }
@@ -57,6 +65,12 @@ class _Editor extends State<Editor> {
       }
       if (!mounted) return;
       setState(() => busy = false);
+      if (widget.recovered case final recovered?) {
+        final destination = recovered.pick;
+        jump(destination.page.clamp(0, doc.slides - 1));
+        await run(() => applyPicked(destination, recovered.files));
+        return;
+      }
       if (widget.mode == 'Panorama') {
         await pick(span: true);
       }
@@ -81,42 +95,71 @@ class _Editor extends State<Editor> {
 
   void save() {
     final snapshot = doc;
-    pending = pending.then((_) => widget.drafts.save(snapshot)).catchError((
-      Object e,
-    ) {
-      if (mounted) {
-        setState(() => error = 'Draft save failed. Check device storage.');
+    final drafts = widget.drafts;
+    pending = pending.then((_) async {
+      try {
+        await drafts.save(snapshot);
+        if (mounted && error?.startsWith('Draft save failed') == true) {
+          setState(() => error = null);
+        }
+      } catch (_) {
+        if (mounted) {
+          setState(() => error = 'Draft save failed. Check device storage.');
+        }
       }
     });
   }
 
   Future<void> leave() async {
-    if (busy || closing) return;
-    closing = true;
+    if (busy || closing || ModalRoute.of(context)?.isCurrent != true) return;
+    final snapshot = doc;
+    final shouldSave =
+        snapshot.layers.isNotEmpty || undo.isNotEmpty || redo.isNotEmpty;
+    setState(() => closing = true);
     await pending;
+    if (!mounted) return;
     try {
-      if (doc.layers.isNotEmpty) {
-        await widget.drafts.save(doc);
-        await pool.dir.create(recursive: true);
-        final cover = pool.file('cover.png');
-        await writeImage(await render(doc, pool.images, 0, 240), cover);
-        await FileImage(cover).evict();
-      }
-    } catch (e) {
-      closing = false;
-      if (mounted &&
-          !await confirm(
-            context,
-            'Draft save failed',
-            'Leave without saving?',
-          )) {
+      if (shouldSave) await widget.drafts.save(snapshot);
+    } catch (_) {
+      if (!mounted) return;
+      final discard = await confirm(
+        context,
+        'Draft save failed',
+        'Leave without saving?',
+      );
+      if (!mounted) return;
+      if (!discard) {
+        setState(() => closing = false);
         return;
       }
     }
-    if (mounted) Navigator.pop(context);
+    if (mounted && snapshot.layers.isNotEmpty) {
+      try {
+        await pool.dir.create(recursive: true);
+        if (!mounted) return;
+        final cover = pool.file('cover.png');
+        await writeImage(await render(snapshot, pool.images, 0, 240), cover);
+        await FileImage(cover).evict();
+      } catch (_) {
+        // The cover is a convenience. The draft is stored independently.
+      }
+    }
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.pop(context);
+    } else {
+      setState(() => closing = false);
+    }
   }
 
-  void commit(Project next, {Project? before, int? select}) {
+  void commit(
+    Project next, {
+    Project? before,
+    int? select,
+    bool saved = false,
+  }) {
+    if (closing) return;
+    if (saved && error?.startsWith('Draft save failed') == true) error = null;
     if (error?.startsWith('Media missing') == true &&
         !next.layers.any(
           (p) => p.path.isNotEmpty && !pool.images.containsKey(p.path),
@@ -132,7 +175,7 @@ class _Editor extends State<Editor> {
       crop = false;
       page = page.clamp(0, doc.slides - 1);
     });
-    save();
+    if (!saved) save();
   }
 
   void history(List<Project> source, List<Project> target) {
@@ -160,7 +203,7 @@ class _Editor extends State<Editor> {
   Piece centered(Piece p) =>
       p.set(x: page * 1080 + (1080 - p.w) / 2, y: (doc.height - p.h) / 2);
   Future<void> run(Future<void> Function() action) async {
-    if (busy) return;
+    if (!mounted || busy || closing) return;
     setState(() => busy = true);
     try {
       await action();
@@ -184,52 +227,106 @@ class _Editor extends State<Editor> {
     bool replace = false,
   }) async {
     await run(() async {
-      final picker = ImagePicker();
-      final List<XFile> files;
-      if (span || replace) {
-        final f = await picker.pickMedia(requestFullMetadata: false);
-        files = [?f];
-      } else {
-        files = await picker.pickMultipleMedia(requestFullMetadata: false);
-      }
+      await pending;
+      if (!mounted) return;
+      final pick = MediaPick(
+        doc,
+        replace
+            ? MediaPickMode.replace
+            : span
+            ? MediaPickMode.span
+            : fill
+            ? MediaPickMode.fill
+            : MediaPickMode.add,
+        page: page,
+        layer: replace ? selected : null,
+      );
+      final files = await pick.select(widget.drafts);
       if (files.isEmpty || !mounted) return;
-      final list = doc.layers.toList();
-      final places = [
-        for (int i = 0; i < list.length; i++)
-          if (list[i].kind == 'slot') i,
-      ];
+      await applyPicked(pick, files);
+    });
+  }
+
+  Future<void> applyPicked(MediaPick pick, List<XFile> files) async {
+    final list = doc.layers.toList();
+    final mode = pick.mode;
+    final replacement = pick.layer;
+    if (mode == MediaPickMode.replace &&
+        (files.length != 1 ||
+            replacement == null ||
+            replacement < 0 ||
+            replacement >= list.length ||
+            list[replacement].locked)) {
+      throw StateError('That layer is unavailable. Select another layer.');
+    }
+
+    final places = [
+      for (int i = 0; i < list.length; i++)
+        if (list[i].kind == 'slot' && !list[i].locked) i,
+    ];
+    final slots = [
+      for (int i = 0; i < files.length; i++)
+        if (mode == MediaPickMode.replace)
+          replacement
+        else if (mode == MediaPickMode.fill && i < places.length)
+          places[i]
+        else
+          null,
+    ];
+    final span = mode == MediaPickMode.span;
+    final start = pick.page.clamp(0, doc.slides - 1);
+    final additions = await pool.addBatch([
+      for (int i = 0; i < files.length; i++)
+        (
+          files[i],
+          slots[i] != null
+              ? list[slots[i]!]
+              : Piece(
+                  kind: 'slot',
+                  x: span
+                      ? 0
+                      : 1080.0 * ((start + i) % doc.slides) +
+                            54 +
+                            (i ~/ doc.slides) * 16,
+                  y: span ? 0 : doc.height * .1 + (i ~/ doc.slides) * 16,
+                  w: span ? doc.width : 972,
+                  h: span ? doc.height : doc.height * .8,
+                ),
+        ),
+    ]);
+    var committed = false;
+    try {
+      if (!mounted) return;
       int? last;
-      for (int i = 0; i < files.length; i++) {
-        final slot = replace
-            ? selected
-            : fill && i < places.length
-            ? places[i]
-            : null;
-        final target = slot != null
-            ? list[slot]
-            : Piece(
-                kind: 'slot',
-                x: span
-                    ? 0
-                    : 1080.0 * ((page + i) % doc.slides) +
-                          54 +
-                          (i ~/ doc.slides) * 16,
-                y: span ? 0 : doc.height * .1 + (i ~/ doc.slides) * 16,
-                w: span ? doc.width : 972,
-                h: span ? doc.height : doc.height * .8,
-              );
-        final added = await pool.add(files[i], target);
+      for (int i = 0; i < additions.length; i++) {
+        final slot = slots[i];
         if (slot == null) {
           last = list.length;
-          list.add(added);
+          list.add(additions[i]);
         } else {
           last = slot;
-          list[slot] = added;
+          list[slot] = additions[i];
         }
       }
-      if (!mounted) return;
-      commit(doc.edit(layers: list), select: files.length == 1 ? last : null);
-    });
+      final next = doc.edit(layers: list);
+      final drafts = widget.drafts;
+      await pending;
+      await drafts.finishPickedDraft(next);
+      committed = true;
+      if (mounted) {
+        commit(next, select: additions.length == 1 ? last : null, saved: true);
+      }
+    } finally {
+      if (!committed) {
+        for (final piece in additions) {
+          try {
+            await pool.discard(piece);
+          } catch (_) {
+            // Preserve the original import error if cleanup also fails.
+          }
+        }
+      }
+    }
   }
 
   Future<void> grids() async {
@@ -243,13 +340,16 @@ class _Editor extends State<Editor> {
     final existing = doc.layers
         .where(
           (l) =>
-              l.home(doc.slides) == page && ['image', 'video'].contains(l.kind),
+              !l.locked &&
+              l.home(doc.slides) == page &&
+              ['image', 'video'].contains(l.kind),
         )
         .toList();
     final list = doc.layers
         .where(
           (l) =>
-              !(l.home(doc.slides) == page &&
+              !(!l.locked &&
+                  l.home(doc.slides) == page &&
                   (l.kind == 'slot' ||
                       existing.take(newGrid.length).contains(l))),
         )
@@ -1041,6 +1141,12 @@ class _Editor extends State<Editor> {
 
   @override
   Widget build(BuildContext context) {
+    if (closing) {
+      return const PopScope(
+        canPop: false,
+        child: Scaffold(body: Center(child: Text('Saving draft…'))),
+      );
+    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (done, result) {

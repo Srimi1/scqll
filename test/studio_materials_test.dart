@@ -1,13 +1,207 @@
 import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
+import 'package:flowframe/export.dart';
 import 'package:flowframe/fold.dart';
+import 'package:flowframe/hair_color.dart';
+import 'package:flowframe/media.dart';
 import 'package:flowframe/scene.dart';
 import 'package:flowframe/photo_effects.dart';
 import 'package:flowframe/paper.dart';
+import 'package:flowframe/paper_studio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart'
+    show
+        MaterialApp,
+        MaterialPageRoute,
+        Navigator,
+        Scaffold,
+        Builder,
+        TextButton,
+        Text,
+        ValueKey;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('Hair Color applies to the retained subject with its alpha', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('hair-paper');
+    final pool = MediaPool(root);
+    addTearDown(() {
+      pool.dispose();
+      root.deleteSync(recursive: true);
+    });
+    const source = Piece(
+      kind: 'image',
+      path: 'photo.png',
+      x: 0,
+      y: 0,
+      w: 48,
+      h: 48,
+      photoStyle: PhotoStyle(
+        paper: Paper(mode: 'collage', subject: 'matte.png'),
+      ),
+    );
+    await tester.runAsync(() async {
+      for (final (key, rect) in [
+        (source.path, const Rect.fromLTWH(0, 0, 48, 48)),
+        ('matte.png', const Rect.fromLTWH(4, 4, 40, 40)),
+      ]) {
+        final recorder = PictureRecorder();
+        Canvas(
+          recorder,
+        ).drawRect(rect, Paint()..color = const Color(0xff808080));
+        final picture = recorder.endRecording();
+        await writeImage(picture.toImageSync(48, 48), pool.file(key));
+        picture.dispose();
+      }
+      await pool.ensure(source);
+    });
+    final finished = Completer<Piece?>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  finished.complete(colorHair(context, pool, source)),
+              child: const Text('Edit Hair Color'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Edit Hair Color'));
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pumpAndSettle();
+    final canvas = find.byKey(const ValueKey('hair-color-canvas'));
+    await tester.dragFrom(
+      tester.getCenter(canvas) - const Offset(16, 0),
+      const Offset(32, 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    final colored = await tester.runAsync(
+      () => finished.future.timeout(const Duration(seconds: 5)),
+    );
+    await tester.pumpAndSettle();
+    final matte = colored!.photoStyle.paper.subject;
+    expect(matte, isNot('matte.png'));
+    expect(colored.photoStyle.paper.mode, 'collage');
+    expect(pool.file('matte.png').existsSync(), isTrue);
+    final pixels = (await tester.runAsync(
+      () => pool.images[matte]!.toByteData(),
+    ))!;
+    final center = (24 * 48 + 24) * 4;
+    expect(pixels.getUint8(center), greaterThan(pixels.getUint8(center + 2)));
+    expect(pixels.getUint8(3), 0);
+  });
+
+  test('motion blur keeps changing above 40 percent', () async {
+    const size = Size(96, 48);
+    final sourceRecording = PictureRecorder();
+    final canvas = Canvas(sourceRecording);
+    canvas.drawColor(const Color(0xffffffff), BlendMode.src);
+    canvas.drawRect(const Rect.fromLTWH(24, 0, 48, 48), Paint());
+    final sourcePicture = sourceRecording.endRecording();
+    final source = sourcePicture.toImageSync(96, 48);
+    sourcePicture.dispose();
+    addTearDown(source.dispose);
+    final matteRecording = PictureRecorder();
+    Canvas(matteRecording).drawColor(const Color(0x00000000), BlendMode.src);
+    final picture = matteRecording.endRecording();
+    final matte = picture.toImageSync(96, 48);
+    picture.dispose();
+    addTearDown(matte.dispose);
+
+    Future<int> edgePixel(double depth) async {
+      final recording = PictureRecorder();
+      drawPiece(
+        Canvas(recording),
+        Piece(
+          x: 0,
+          y: 0,
+          w: size.width,
+          h: size.height,
+          kind: 'image',
+          photoStyle: PhotoStyle(
+            paper: Paper(mode: 'blur', subject: 'matte.png', depth: depth),
+          ),
+        ),
+        source,
+        subject: matte,
+      );
+      final picture = recording.endRecording();
+      final image = picture.toImageSync(96, 48);
+      picture.dispose();
+      try {
+        final pixels = (await image.toByteData())!;
+        return pixels.getUint8((24 * 96 + 29) * 4);
+      } finally {
+        image.dispose();
+      }
+    }
+
+    expect(await edgePixel(.8), greaterThan(await edgePixel(.4)));
+  });
+
+  testWidgets(
+    'Original clears the collage without installing a stock texture',
+    (tester) async {
+      final recording = PictureRecorder();
+      Canvas(recording).drawColor(const Color(0xff00ff00), BlendMode.src);
+      final picture = recording.endRecording();
+      final image = picture.toImageSync(32, 32);
+      picture.dispose();
+      addTearDown(image.dispose);
+      StudioEdit? edit;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  edit = await Navigator.push<StudioEdit>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PaperStudio(
+                        photo: const Piece(
+                          kind: 'image',
+                          path: 'photo',
+                          x: 0,
+                          y: 0,
+                          w: 100,
+                          h: 100,
+                        ),
+                        images: {'photo': image, 'matte.png': image},
+                        cutout: () async => 'matte.png',
+                        tab: 3,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open studio'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open studio'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paper collage'));
+      await tester.pumpAndSettle();
+      expect(find.text('Outline'), findsOneWidget);
+      await tester.tap(find.text('Original'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(edit?.paper.plain, isTrue);
+    },
+  );
   test(
     'legacy overlays stack independently with paper and photo attachments across reflows',
     () {

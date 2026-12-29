@@ -37,3 +37,95 @@ jobs:
           ffprobe -version
       - name: Analyze and test app, exports and service
         run: sh tool/check.sh
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build apk --debug --no-pub --target-platform android-arm64 --split-per-abi
+      - run: python3 tool/check_apk.py build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+
+  apple:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, macos]
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - if: matrix.platform == 'ios'
+        run: flutter build ios --simulator --debug --no-pub
+      - name: Launch the iOS app
+        if: matrix.platform == 'ios'
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          app=build/ios/iphonesimulator/Runner.app
+          codesign --verify --deep --strict "$app"
+          for library in ffmpegkit libavcodec libavdevice libavfilter libavformat libavutil libswresample libswscale; do
+            framework="$app/Frameworks/$library.framework"
+            if [ ! -x "$framework/$library" ]; then
+              echo "Missing iOS framework binary: $library"
+              exit 1
+            fi
+            codesign --verify --strict "$framework"
+          done
+          read -r simulator state < <(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          iphones = [device for runtime, group in devices.items() if ".iOS-" in runtime
+                     for device in group if ".iPhone-" in device["deviceTypeIdentifier"]]
+          if not iphones:
+              sys.exit("No available iPhone simulator")
+          device = next((device for device in iphones if device["state"] == "Booted"), iphones[0])
+          print(device["udid"], device["state"])
+          ')
+          if [ "$state" != Booted ]; then
+            xcrun simctl boot "$simulator"
+          fi
+          xcrun simctl bootstatus "$simulator" -b
+          bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          xcrun simctl install "$simulator" "$app"
+          launch=$(xcrun simctl launch --terminate-running-process "$simulator" "$bundle_id")
+          echo "$launch"
+          pid=${launch##*: }
+          sleep 5
+          xcrun simctl spawn "$simulator" launchctl list | awk -v pid="$pid" -v bundle="$bundle_id" '
+            $1 == pid && index($3, bundle) { running = 1 }
+            END { if (!running) { print "iOS app exited during startup"; exit 1 } }
+          '
+      - if: matrix.platform == 'macos'
+        run: flutter build macos --debug --no-pub
+      - name: Check bundled photo permissions
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [ "$PLATFORM" = ios ]; then
+            plist=build/ios/iphonesimulator/Runner.app/Info.plist
+          else
+            plist=build/macos/Build/Products/Debug/Rollfold.app/Contents/Info.plist
+          fi
+          plutil -extract NSPhotoLibraryUsageDescription raw "$plist"
+          plutil -extract NSPhotoLibraryAddUsageDescription raw "$plist"

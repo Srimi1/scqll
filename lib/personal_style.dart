@@ -99,7 +99,15 @@ Future<Project?> styleSheet(
   String? selected,
   List<int> suggestions = const [],
 }) async {
-  final styles = await db.styles();
+  final Map<String, Json> styles;
+  try {
+    styles = await db.styles();
+  } catch (_) {
+    if (context.mounted) {
+      message(context, 'Could not open styles. Check storage and try again.');
+    }
+    return null;
+  }
   if (!context.mounted) return null;
   final text = doc.layers.where((p) => p.kind == 'text').firstOrNull;
   final image = doc.layers
@@ -147,8 +155,16 @@ Future<Project?> styleSheet(
                   InputChip(
                     label: Text(entry.key),
                     onDeleted: () async {
-                      await db.removeStyle(entry.key);
-                      if (ctx.mounted) refresh(() => styles.remove(entry.key));
+                      try {
+                        await db.removeStyle(entry.key);
+                        if (ctx.mounted) {
+                          refresh(() => styles.remove(entry.key));
+                        }
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          message(ctx, 'Could not delete style. Try again.');
+                        }
+                      }
                     },
                     onPressed: () => refresh(() {
                       final s = PersonalStyle.fromJson(entry.value);
@@ -260,8 +276,14 @@ Future<Project?> styleSheet(
                     final name = await prompt(ctx, 'Style name', limit: 32);
                     if (name == null || !ctx.mounted) return;
                     final data = current().toJson();
-                    await db.saveStyle(name, data);
-                    if (ctx.mounted) refresh(() => styles[name] = data);
+                    try {
+                      await db.saveStyle(name, data);
+                      if (ctx.mounted) refresh(() => styles[name] = data);
+                    } catch (_) {
+                      if (ctx.mounted) {
+                        message(ctx, 'Could not save style. Check free space.');
+                      }
+                    }
                   },
                   child: const Text('Save style'),
                 ),

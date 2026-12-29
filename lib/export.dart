@@ -143,9 +143,7 @@ class Exporter {
     final inputs = <String>[], filters = <String>[], audio = <String>[];
     final pieces = <Piece>[];
     int stream = 0;
-    double length = doc.layers
-        .where((l) => l.kind == 'video')
-        .fold(0.0, (longest, l) => math.max(longest, l.stop - l.start));
+    double length = 0;
     final background = doc.canvasPaper.attach([]);
     Future<void> flatten({bool last = false}) async {
       if (stream != 0 &&

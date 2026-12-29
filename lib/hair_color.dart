@@ -23,32 +23,53 @@ Future<Piece?> colorHair(
   );
   if (edit == null || !context.mounted || pool.closed) return null;
 
-  final original = await decode(pool.file(source.path), 2160);
-  final key = '${uniqueName()}.png';
-  final output = pool.file(key);
-  try {
-    final recorder = ui.PictureRecorder();
-    _HairPainter(original, edit).paint(
-      Canvas(recorder),
-      Size(original.width.toDouble(), original.height.toDouble()),
-    );
-    final picture = recorder.endRecording();
+  final created = <String>[];
+  Future<String> recolor(String path) async {
+    final original = await decode(pool.file(path), 2160);
     try {
-      await writeImage(
-        await picture.toImage(original.width, original.height),
-        output,
+      final key = '${uniqueName()}.png';
+      created.add(key);
+      final recorder = ui.PictureRecorder();
+      _HairPainter(original, edit).paint(
+        Canvas(recorder),
+        Size(original.width.toDouble(), original.height.toDouble()),
       );
+      final picture = recorder.endRecording();
+      try {
+        await writeImage(
+          await picture.toImage(original.width, original.height),
+          pool.file(key),
+        );
+        return key;
+      } finally {
+        picture.dispose();
+      }
     } finally {
-      picture.dispose();
+      original.dispose();
     }
-    final colored = source.set(path: key);
+  }
+
+  var applied = false;
+  try {
+    final key = await recolor(source.path);
+    final paper = source.photoStyle.paper;
+    final subject = paper.subject.isEmpty ? '' : await recolor(paper.subject);
+    final colored = source.set(
+      path: key,
+      photoStyle: source.photoStyle.copyWith(
+        paper: paper.edit({'subject': subject}),
+      ),
+    );
     await pool.ensure(colored);
+    if (!context.mounted || pool.closed) return null;
+    applied = true;
     return colored;
-  } catch (_) {
-    if (await output.exists()) await output.delete();
-    rethrow;
   } finally {
-    original.dispose();
+    if (!applied) {
+      for (final key in created) {
+        await pool.removeAsset(key);
+      }
+    }
   }
 }
 
@@ -98,6 +119,7 @@ class _HairEditorState extends State<_HairEditor> {
         builder: (context, box) {
           final width = box.maxWidth;
           return Listener(
+            key: const ValueKey('hair-color-canvas'),
             behavior: HitTestBehavior.opaque,
             onPointerDown: (e) {
               if (_pointer != null || width <= 0) return;

@@ -136,28 +136,52 @@ class _Matte extends CustomPainter {
 
 Future<Piece?> refine(BuildContext context, MediaPool pool, Piece p) async {
   final cut = await pool.cutout(p);
-  if (!context.mounted) return null;
-  final strokes = await Navigator.push<List<Dab>>(
-    context,
-    MaterialPageRoute(builder: (_) => Refine(pool, p, cut)),
-  );
-  if (strokes == null) return null;
-  if (strokes.isEmpty) return cut;
-  final original = await decode(pool.file(p.path), 2160),
-      mask = await decode(pool.file(cut.path), 2160);
-  final recorder = ui.PictureRecorder();
-  _Matte(original, mask, strokes).paint(
-    Canvas(recorder),
-    Size(original.width.toDouble(), original.height.toDouble()),
-  );
-  final pic = recorder.endRecording();
-  final result = await pic.toImage(original.width, original.height);
-  pic.dispose();
-  original.dispose();
-  mask.dispose();
-  final key = '${uniqueName()}.png';
-  await writeImage(result, pool.file(key));
-  final updated = p.set(path: key);
-  await pool.ensure(updated);
-  return updated;
+  bool retainCut = false;
+  try {
+    if (!context.mounted) return null;
+    final route = MaterialPageRoute<List<Dab>>(
+      builder: (_) => Refine(pool, p, cut),
+    );
+    final strokes = await Navigator.push(context, route);
+    // Keep the mask alive until the route stops painting during dismissal.
+    await route.completed;
+    if (strokes == null || !context.mounted) return null;
+    if (strokes.isEmpty) {
+      retainCut = true;
+      return cut;
+    }
+    final original = await decode(pool.file(p.path), 2160);
+    try {
+      final mask = await decode(pool.file(cut.path), 2160);
+      try {
+        final recorder = ui.PictureRecorder();
+        _Matte(original, mask, strokes).paint(
+          Canvas(recorder),
+          Size(original.width.toDouble(), original.height.toDouble()),
+        );
+        final picture = recorder.endRecording();
+        try {
+          final result = await picture.toImage(original.width, original.height);
+          final key = '${uniqueName()}.png';
+          try {
+            await writeImage(result, pool.file(key));
+            final updated = cut.set(path: key);
+            await pool.ensure(updated);
+            return updated;
+          } catch (_) {
+            await pool.removeAsset(key);
+            rethrow;
+          }
+        } finally {
+          picture.dispose();
+        }
+      } finally {
+        mask.dispose();
+      }
+    } finally {
+      original.dispose();
+    }
+  } finally {
+    if (!retainCut) await pool.discard(cut);
+  }
 }

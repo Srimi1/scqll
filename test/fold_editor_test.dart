@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flowframe/fold_editor.dart';
@@ -10,9 +11,20 @@ import 'package:material_ui/material_ui.dart';
 class _SampleDrafts extends Drafts {
   _SampleDrafts(super.root);
   Project? saved;
+  int writes = 0;
+  late final _importFinished = Completer<void>();
+  Future<void> get importFinished => _importFinished.future;
+
+  @override
+  Future<void> finishPickedDraft(Project doc) async {
+    await save(doc);
+    _importFinished.complete();
+  }
+
   @override
   Future<void> save(Project doc) async {
     saved = doc;
+    writes++;
   }
 }
 
@@ -41,11 +53,27 @@ void main() {
           home: FoldEditor(Project.blank(5, '4:5'), db, sample: sample),
         ),
       );
-      for (int i = 0; i < 100; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-        if (db.saved != null) break;
-      }
+      // File I/O and image decoding during import run in the real async zone.
+      await db.importFinished.timeout(const Duration(seconds: 30));
     });
+    await tester.pumpAndSettle();
+    expect(find.text('5 slides'), findsOneWidget);
+    final countSlider = find.byKey(const ValueKey('fold-slide-count'));
+    final slider = tester.widget<Slider>(countSlider);
+    final beforeDrag = db.writes;
+    slider.onChangeStart!(slider.value);
+    slider.onChanged!(slider.value + 1);
+    await tester.pump();
+    expect(find.text('6 slides'), findsOneWidget);
+    slider.onChanged!(slider.value + 3);
+    await tester.pump();
+    expect(find.text('8 slides'), findsOneWidget);
+    expect(db.writes, beforeDrag);
+    slider.onChangeEnd!(slider.value + 3);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(db.writes, beforeDrag + 1);
+    await tester.tap(find.byTooltip('Undo'));
     await tester.pumpAndSettle();
     expect(find.text('5 slides'), findsOneWidget);
     await tester.tap(find.text('8'));

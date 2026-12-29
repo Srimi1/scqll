@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1](https://github.com/Srimi1/scqll/releases/tag/v0.1.1) · 2026-12-29
+
+- Swipe Reveal leaves decorations from omitted slides out of its preview and copy. Memory Map keeps stickers with their original slides, and Year Recap saves manual month assignments.
+- Interrupted Android photo picks can resume, failed imports roll back, and grids skip locked items. Video slides inherit duration from the clips they contain.
+- Paper Studio preserves the chosen texture when leaving collage mode. Blur responds across the full slider range, and Hair Color updates retained cutouts.
+- Community sessions stay tied to their server. Schedule retries reuse the original request, and account and media cleanup can resume after interruption.
+- Android, iOS and macOS build checks run in GitHub Actions. Source packages use a verified Git commit.
+
+Self-hosted operators should read the [upgrade steps](server/README.md#upgrade-from-v010) before restarting the service. The updated app requires a server that supports safe schedule retries for Instagram scheduling.
+
 ## [0.1.0](https://github.com/Srimi1/scqll/releases/tag/v0.1.0) · 2026-12-29
 
 First GitHub release of Rollfold.

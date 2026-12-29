@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:gal/gal.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +27,7 @@ class _Preview extends State<Preview> {
   List<File> files = [];
   final pager = PageController(keepPage: false);
   bool shared = false;
+  Completer<void>? scheduleCancellation;
   Future<void> release() async {
     if (files.isEmpty || shared) return;
     final root = files.first.parent;
@@ -46,12 +48,15 @@ class _Preview extends State<Preview> {
 
   @override
   void dispose() {
+    final request = scheduleCancellation;
+    if (request != null && !request.isCompleted) request.complete();
     release();
     pager.dispose();
     super.dispose();
   }
 
   Future<void> guard(Future<void> Function() task) async {
+    if (!mounted || busy) return;
     setState(() => busy = true);
     try {
       await task();
@@ -101,6 +106,26 @@ class _Preview extends State<Preview> {
     }
     if (mounted) message(context, 'Saved ${files.length} to Photos');
   });
+
+  Future<void> scheduleFiles() => guard(() async {
+    final request = Completer<void>();
+    setState(() => scheduleCancellation = request);
+    try {
+      await schedule(context, files, cancel: request.future);
+    } on StateError catch (error) {
+      if (!request.isCompleted ||
+          error.message != 'Server request cancelled.') {
+        rethrow;
+      }
+      if (mounted) {
+        message(context, 'Request cancelled. Check Community before retrying.');
+      }
+    } finally {
+      if (!request.isCompleted) request.complete();
+      if (mounted) setState(() => scheduleCancellation = null);
+    }
+  });
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -109,6 +134,14 @@ class _Preview extends State<Preview> {
         appBar: AppBar(
           title: Text(widget.export ? 'Export' : 'Swipe preview'),
           actions: [
+            if (scheduleCancellation case final request?)
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Cancel schedule request',
+                onPressed: request.isCompleted
+                    ? null
+                    : () => setState(request.complete),
+              ),
             if (files.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -262,13 +295,7 @@ class _Preview extends State<Preview> {
                           );
                         }),
                       ),
-                      tool(
-                        Icons.event,
-                        'Schedule',
-                        () => guard(() async {
-                          await schedule(context, files);
-                        }),
-                      ),
+                      tool(Icons.event, 'Schedule', scheduleFiles),
                     ],
                   ),
               ],
@@ -289,41 +316,107 @@ class ClipPlayer extends StatefulWidget {
 }
 
 class _ClipPlayer extends State<ClipPlayer> {
-  late final player = VideoPlayerController.file(widget.file);
+  late VideoPlayerController player;
+  bool failed = false;
+
   @override
   void initState() {
     super.initState();
-    player.initialize().then((_) {
-      if (!mounted) return;
-      player.setLooping(true);
-      if (widget.active) player.play();
-      setState(() {});
+    openClip();
+  }
+
+  void openClip() {
+    player = VideoPlayerController.file(widget.file);
+    player.addListener(checkPlaybackError);
+    initialize(player);
+  }
+
+  void checkPlaybackError() {
+    if (mounted && player.value.hasError && !failed) {
+      setState(() => failed = true);
+    }
+  }
+
+  Future<void> initialize(VideoPlayerController controller) async {
+    try {
+      await controller.initialize().timeout(const Duration(seconds: 20));
+      if (!mounted || controller != player) return;
+      await controller.setLooping(true);
+      if (!mounted || controller != player) return;
+      await playback(widget.active);
+      if (mounted && controller == player) setState(() {});
+    } catch (_) {
+      if (mounted && controller == player) setState(() => failed = true);
+    }
+  }
+
+  Future<void> playback(bool playing) async {
+    final controller = player;
+    if (!controller.value.isInitialized || failed) return;
+    try {
+      if (playing) {
+        await controller.play();
+      } else {
+        await controller.pause();
+      }
+    } catch (_) {
+      if (mounted && controller == player) setState(() => failed = true);
+    }
+  }
+
+  void releasePlayer() {
+    player.removeListener(checkPlaybackError);
+    player.dispose();
+  }
+
+  void retry() {
+    releasePlayer();
+    setState(() {
+      failed = false;
+      openClip();
     });
   }
 
   @override
   void didUpdateWidget(ClipPlayer old) {
     super.didUpdateWidget(old);
-    if (old.active != widget.active) {
-      if (widget.active) {
-        player.play();
-      } else {
-        player.pause();
-      }
+    if (old.file.path != widget.file.path) {
+      releasePlayer();
+      failed = false;
+      openClip();
+    } else if (old.active != widget.active) {
+      playback(widget.active);
     }
   }
 
   @override
   void dispose() {
-    player.dispose();
+    releasePlayer();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => player.value.isInitialized
-      ? GestureDetector(
-          onTap: () => player.value.isPlaying ? player.pause() : player.play(),
-          child: VideoPlayer(player),
-        )
-      : const Center(child: CircularProgressIndicator());
+  Widget build(BuildContext context) {
+    if (failed) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Could not play this preview. You can still save or share the export.',
+              textAlign: TextAlign.center,
+            ),
+            TextButton(onPressed: retry, child: const Text('Retry playback')),
+          ],
+        ),
+      );
+    }
+    if (!player.value.isInitialized) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return GestureDetector(
+      onTap: () => playback(!player.value.isPlaying),
+      child: VideoPlayer(player),
+    );
+  }
 }

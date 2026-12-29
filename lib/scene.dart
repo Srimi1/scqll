@@ -482,7 +482,7 @@ void drawPiece(
                 frame,
                 Paint()
                   ..imageFilter = ui.ImageFilter.blur(
-                    sigmaX: math.min(9, paper.depth * 24),
+                    sigmaX: paper.depth * 9,
                     sigmaY: .2,
                     tileMode: TileMode.clamp,
                   ),

@@ -1,29 +1,47 @@
-"""Fetch OFL families once. Font files and individual license texts ship with the app."""
+"""Fetch OFL families once. Font files and individual licenses ship with the app."""
+
 import concurrent.futures
 import json
 from pathlib import Path
-import urllib.request
+from urllib.request import urlopen
 
 families = """BebasNeue Anton ArchivoBlack AbrilFatface AmaticSC Barlow Caveat Comfortaa CormorantGaramond DancingScript DMSerifDisplay Fraunces Fredoka GreatVibes IndieFlower JosefinSans Lora Manrope Montserrat Outfit Pacifico PlayfairDisplay Poppins Quicksand Righteous Sacramento SpaceGrotesk SpaceMono Syne Unbounded""".split()
 
-def fetch(family):
-    slug = family.lower()
-    out = Path('assets/fonts') / family
-    out.mkdir(exist_ok=True)
-    base = 'https://api.github.com/repos/google/fonts/contents/ofl/' + slug
-    if (out/'font.ttf').exists() and (out/'OFL.txt').exists():
-        return
-    try:
-        data = json.load(urllib.request.urlopen(base))
-        font = next(i for i in data if i['name'].endswith('.ttf') and ('Regular' in i['name'] or ('[' in i['name'] and 'Italic' not in i['name'])))
-        license_file = next(i for i in data if i['name']=='OFL.txt')
-        for name, item in [('OFL.txt',license_file),('font.ttf',font)]:
-            b=urllib.request.urlopen(item['download_url']).read()
-            assert len(b)>1000
-            (out/name).write_bytes(b)
-    except Exception as e:
-        print(family,repr(e))
 
-if __name__ == '__main__':
+def fetch(family):
+    out = Path("assets/fonts") / family
+    targets = (out / "font.ttf", out / "OFL.txt")
+    if all(path.is_file() and path.stat().st_size > 1000 for path in targets):
+        return
+    with urlopen("https://api.github.com/repos/google/fonts/contents/ofl/" + family.lower(), timeout=30) as response:
+        files = json.load(response)
+    font = next(item for item in files if item["name"].endswith(".ttf") and (
+        "Regular" in item["name"] or ("[" in item["name"] and "Italic" not in item["name"])
+    ))
+    license_file = next(item for item in files if item["name"] == "OFL.txt")
+    contents = []
+    for item in (font, license_file):
+        with urlopen(item["download_url"], timeout=30) as response:
+            data = response.read(20 * 1024 * 1024 + 1)
+        if not 1000 < len(data) <= 20 * 1024 * 1024:
+            raise ValueError("Unexpected font or license size")
+        contents.append(data)
+    out.mkdir(parents=True, exist_ok=True)
+    for path, data in zip(targets, contents):
+        temp = path.with_suffix(".tmp")
+        temp.write_bytes(data)
+        temp.replace(path)
+
+
+if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
-        list(pool.map(fetch,families))
+        downloads = {pool.submit(fetch, family): family for family in families}
+        failed = []
+        for task in concurrent.futures.as_completed(downloads):
+            try:
+                task.result()
+            except Exception as error:
+                failed.append(downloads[task])
+                print(f"{downloads[task]}: {error}")
+    if failed:
+        raise SystemExit("Font setup incomplete for " + ", ".join(sorted(failed)))

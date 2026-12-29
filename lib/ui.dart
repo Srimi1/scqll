@@ -55,34 +55,54 @@ Future<String?> prompt(
   String title, {
   String value = '',
   int limit = 120,
-}) async {
-  final ctrl = TextEditingController(text: value);
-  return showDialog<String>(
-    context: context,
-    animationStyle: _motion(context),
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: ctrl,
-        autofocus: true,
-        maxLength: limit,
-        maxLines: 3,
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (ctrl.text.trim().isNotEmpty) {
-              Navigator.pop(ctx, ctrl.text.trim());
-            }
-          },
-          child: const Text('Done'),
-        ),
-      ],
+}) => showDialog<String>(
+  context: context,
+  animationStyle: _motion(context),
+  builder: (_) => _TextPrompt(title, value, limit),
+);
+
+class _TextPrompt extends StatefulWidget {
+  final String title;
+  final String value;
+  final int limit;
+
+  const _TextPrompt(this.title, this.value, this.limit);
+
+  @override
+  State<_TextPrompt> createState() => _TextPromptState();
+}
+
+class _TextPromptState extends State<_TextPrompt> {
+  late final controller = TextEditingController(text: widget.value);
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: controller,
+      autofocus: true,
+      maxLength: widget.limit,
+      maxLines: 3,
     ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final value = controller.text.trim();
+          if (value.isNotEmpty) Navigator.pop(context, value);
+        },
+        child: const Text('Done'),
+      ),
+    ],
   );
 }
 

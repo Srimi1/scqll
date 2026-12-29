@@ -75,17 +75,21 @@ Project applyCollection(
   String key,
   Map<String, DateTime> dates, {
   String? title,
+  Map<String, DateTime>? recapDates,
 }) {
   final old = doc.fold!;
   final recap = key == 'recap';
-  final order = recap && dates.isNotEmpty
+  final overrides = recapDates ?? old.recapDates;
+  final dated = {...dates, ...overrides};
+  final order = recap && dated.isNotEmpty
       ? <String>[
           if (old.locked) old.order.first,
-          ...moments(old, dates).expand((g) => g),
+          ...moments(old, dated).expand((g) => g),
         ]
       : old.order;
   final rules = old.edit(
     order: order,
+    recapDates: recap ? overrides : null,
     gap: switch (key) {
       'booth' => 8,
       'magazine' => 16,
@@ -101,7 +105,7 @@ Project applyCollection(
   Piece decorate(int i) {
     final p = layers[order[i]]!;
     final old = p.photoStyle.paper;
-    final date = dates[p.path];
+    final date = dated[p.path];
     final label = recap && date != null
         ? '${months[date.month - 1]} ${date.year}'
         : i == 0
@@ -230,16 +234,18 @@ Future<Project?> chooseCollection(
 ) {
   String selected = 'scrap';
   String? title;
-  final adjusted = {...dates};
+  final overrides = {...doc.fold!.recapDates};
   return sheet<Project>(context, 'Collections', [
     StatefulBuilder(
       builder: (ctx, refresh) {
+        final adjusted = {...dates, ...overrides};
         final result = applyCollection(
           doc,
           aspects,
           selected,
-          adjusted,
+          dates,
           title: title,
+          recapDates: overrides,
         );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -284,7 +290,7 @@ Future<Project?> chooseCollection(
                             DateTime.now(),
                       );
                       if (date != null && ctx.mounted) {
-                        refresh(() => adjusted[id] = date);
+                        refresh(() => overrides[id] = date);
                       }
                     },
                     child: Column(

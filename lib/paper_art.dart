@@ -19,7 +19,12 @@ void _gradient(Canvas c, Path shape, Offset a, Offset b, List<Color> colors) {
 
 /// Texture coordinates are local to the uncut print, independent of export tile.
 void drawStock(Canvas c, Rect r, Paper paper, int seed) {
-  final m = paper.material, t = paper.strength;
+  // The collage backdrop is part of that mode. It does not set the paper's
+  // selected stock, so returning to Original also removes the backdrop.
+  final m = paper.material == 'none' && paper.mode == 'collage'
+      ? 'recycled'
+      : paper.material;
+  final t = paper.strength;
   if (m == 'none' || t == 0) return;
   final random = math.Random(seed);
   final unit = r.shortestSide * paper.scale;

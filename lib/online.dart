@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
@@ -10,23 +13,182 @@ import 'scene.dart';
 import 'ui.dart';
 import 'export.dart';
 
+typedef _Connection = ({String origin, String token});
+
+class _ServerFailure extends StateError {
+  final int status;
+  _ServerFailure(this.status, super.message);
+}
+
 class Server {
+  Server({
+    http.Client Function()? clientFactory,
+    this.deadline = const Duration(minutes: 2),
+  }) : _clientFactory = clientFactory ?? http.Client.new;
+
   static final instance = Server();
-  static const storage = FlutterSecureStorage();
-  String host = '', token = '';
-  bool initialized = false;
+  // The macOS runner supports ad-hoc builds. Use the login Keychain there
+  // because the data-protection Keychain requires development signing.
+  static const storage = FlutterSecureStorage(
+    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+  );
+  final http.Client Function() _clientFactory;
+  final Duration deadline;
+  _Connection _connection = (origin: '', token: '');
+  Future<void>? _initializing;
+  bool _authenticating = false;
+  String? _accountId;
+  Json? _pendingSchedule;
+  bool _accountDeletionPending = false;
+
+  String get host => _connection.origin;
+  String get token => _connection.token;
+
   Future<void> init() async {
-    if (initialized) return;
-    final json = jsonDecode(await storage.read(key: 'flowframe') ?? '{}');
-    host = json['host'] ?? '';
-    token = json['token'] ?? '';
-    initialized = true;
+    final initializing = _initializing ??= _restore();
+    try {
+      await initializing;
+    } catch (_) {
+      if (identical(_initializing, initializing)) _initializing = null;
+      rethrow;
+    }
   }
 
-  Future<void> save() => storage.write(
+  Future<void> _restore() async {
+    final saved = jsonDecode(await storage.read(key: 'flowframe') ?? '{}');
+    if (saved is! Map<String, dynamic>) return;
+    final origin = _httpsOrigin(saved['host'] is String ? saved['host'] : '');
+    if (origin == null) return;
+    _connection = (
+      origin: origin,
+      token: saved['token'] is String ? saved['token'] : '',
+    );
+    _accountId = saved['accountId'] is String ? saved['accountId'] : null;
+    if (saved['pendingSchedule'] is Map<String, dynamic> &&
+        (token.isNotEmpty || _accountId != null)) {
+      _pendingSchedule = saved['pendingSchedule'];
+    }
+    _accountDeletionPending =
+        token.isNotEmpty && saved['accountDeletionPending'] == true;
+  }
+
+  String? _httpsOrigin(String value) {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return uri.origin;
+  }
+
+  Future<void> _save() => storage.write(
     key: 'flowframe',
-    value: jsonEncode({'host': host, 'token': token}),
+    value: jsonEncode({
+      'host': host,
+      'token': token,
+      'accountId': _accountId,
+      'pendingSchedule': _pendingSchedule,
+      'accountDeletionPending': _accountDeletionPending,
+    }),
   );
+
+  Future<void> authenticate(
+    String action,
+    String address,
+    String username,
+    String password, {
+    Future<void>? cancel,
+  }) async {
+    if (_authenticating) throw StateError('Sign-in already in progress.');
+    final origin = _httpsOrigin(address);
+    if (origin == null) throw StateError('Enter your HTTPS server address.');
+    _authenticating = true;
+    try {
+      // A keychain failure should not block an explicitly requested new session.
+      try {
+        await init();
+      } catch (_) {
+        _initializing = Future<void>.value();
+      }
+      final result = await _send(
+        (origin: origin, token: ''),
+        action,
+        method: 'POST',
+        body: {'username': username, 'password': password},
+        cancel: cancel,
+      );
+      if (result is! Map ||
+          result['token'] is! String ||
+          (result['token'] as String).isEmpty) {
+        throw StateError('Server returned an invalid session.');
+      }
+      final account = result['account_id'] is String
+          ? result['account_id'] as String
+          : null;
+      if (account == null || account != _accountId || origin != host) {
+        _pendingSchedule = null;
+      }
+      _accountId = account;
+      _connection = (origin: origin, token: result['token'] as String);
+      _accountDeletionPending = false;
+      try {
+        await _save();
+      } catch (_) {
+        throw StateError(
+          'Signed in for this session. Secure storage could not save the login.',
+        );
+      }
+    } finally {
+      _authenticating = false;
+    }
+  }
+
+  Future<void> endSession(String action, {Future<void>? cancel}) async {
+    await init();
+    final connection = _connection;
+    if (action == 'account') {
+      _accountDeletionPending = true;
+      await _save();
+    }
+    try {
+      await _send(
+        connection,
+        action,
+        method: action == 'logout' ? 'POST' : 'DELETE',
+        cancel: cancel,
+      );
+    } on _ServerFailure catch (error) {
+      if (action == 'account' &&
+          error.status == 401 &&
+          _connection == connection) {
+        _connection = (origin: host, token: '');
+        _pendingSchedule = null;
+        _accountId = null;
+        _accountDeletionPending = false;
+        await _save();
+        throw StateError(
+          'The deletion receipt could not be confirmed. Sign in to retry if the account still exists.',
+        );
+      }
+      rethrow;
+    }
+    if (_connection == connection) {
+      _connection = (origin: host, token: '');
+      _accountId = null;
+      _pendingSchedule = null;
+      _accountDeletionPending = false;
+      try {
+        await _save();
+      } catch (_) {
+        throw StateError(
+          'Server confirmed the request. Secure storage could not clear the saved session.',
+        );
+      }
+    }
+  }
+
   Future<dynamic> request(
     String endpoint, {
     String method = 'GET',
@@ -34,62 +196,182 @@ class Server {
     File? file,
     bool bytes = false,
     bool anonymous = false,
+    Future<void>? cancel,
   }) async {
     await init();
-    if (host.isEmpty || (!anonymous && token.isEmpty)) {
+    final current = _connection;
+    if (_accountDeletionPending && !anonymous) {
+      throw StateError('Confirm pending account deletion in Community.');
+    }
+    if (current.origin.isEmpty || (!anonymous && current.token.isEmpty)) {
       throw StateError('Connect your server from Community first.');
     }
-    final url = Uri.parse('$host/v1/$endpoint');
-    final http.BaseRequest r;
-    if (file != null) {
-      final part = http.MultipartRequest('POST', url);
-      part.files.add(
-        await http.MultipartFile.fromPath(
-          'file',
-          file.path,
-          contentType: http.MediaType.parse(
-            file.path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg',
+    try {
+      return await _send(
+        anonymous ? (origin: current.origin, token: '') : current,
+        endpoint,
+        method: body != null ? 'POST' : method,
+        body: body,
+        file: file,
+        bytes: bytes,
+        cancel: cancel,
+      );
+    } on _ServerFailure catch (error) {
+      if (!anonymous && error.status == 401 && _connection == current) {
+        _connection = (origin: current.origin, token: '');
+        await _save();
+      }
+      rethrow;
+    }
+  }
+
+  Future<dynamic> _send(
+    _Connection connection,
+    String endpoint, {
+    required String method,
+    Json? body,
+    File? file,
+    bool bytes = false,
+    Future<void>? cancel,
+  }) async {
+    final url = Uri.parse('${connection.origin}/v1/$endpoint');
+    final abort = Completer<void>();
+    void abortRequest() {
+      if (!abort.isCompleted) abort.complete();
+    }
+
+    final client = _clientFactory();
+    final finished = Completer<void>();
+    if (cancel != null) {
+      unawaited(
+        Future.any([cancel, finished.future]).then((_) {
+          if (!finished.isCompleted) abortRequest();
+        }),
+      );
+    }
+
+    Future<dynamic> transfer() async {
+      final http.BaseRequest req;
+      if (file != null) {
+        final part = http.AbortableMultipartRequest(
+          'POST',
+          url,
+          abortTrigger: abort.future,
+        );
+        part.files.add(
+          await http.MultipartFile.fromPath(
+            'file',
+            file.path,
+            contentType: http.MediaType.parse(
+              file.path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg',
+            ),
           ),
-        ),
-      );
-      r = part;
-    } else {
-      final req = http.Request(body != null ? 'POST' : method, url);
-      if (body != null) {
-        req.headers['Content-Type'] = 'application/json';
-        req.body = jsonEncode(body);
+        );
+        req = part;
+      } else {
+        final json = http.AbortableRequest(
+          method,
+          url,
+          abortTrigger: abort.future,
+        );
+        if (body != null) {
+          json.headers['Content-Type'] = 'application/json';
+          json.body = jsonEncode(body);
+        }
+        req = json;
       }
-      r = req;
+      if (abort.isCompleted) throw http.RequestAbortedException();
+      req.followRedirects = false;
+      if (connection.token.isNotEmpty) {
+        req.headers['Authorization'] = 'Bearer ${connection.token}';
+      }
+      final response = await client.send(req);
+      final limit = (bytes ? 25 : 8) * 1024 * 1024;
+      if ((response.contentLength ?? 0) > limit) {
+        throw StateError('Server response exceeds the size limit.');
+      }
+      final content = BytesBuilder(copy: false);
+      await for (final chunk in response.stream) {
+        if (chunk.length > limit - content.length) {
+          throw StateError('Server response exceeds the size limit.');
+        }
+        content.add(chunk);
+      }
+      final payload = content.takeBytes();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        String? detail;
+        try {
+          final error = jsonDecode(utf8.decode(payload));
+          if (error is Map && error['detail'] is String) {
+            detail = error['detail'];
+          }
+        } on FormatException {
+          // Proxies can return non-JSON error bodies.
+        }
+        throw _ServerFailure(
+          response.statusCode,
+          detail ?? 'Server rejected request (${response.statusCode}).',
+        );
+      }
+      if (bytes) return payload;
+      return payload.isEmpty ? null : jsonDecode(utf8.decode(payload));
     }
-    r.followRedirects = false;
-    if (!anonymous) r.headers['Authorization'] = 'Bearer $token';
-    final response = await http.Response.fromStream(
-      await r.send().timeout(const Duration(minutes: 2)),
-    );
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (response.statusCode == 401) {
-        token = '';
-        await save();
-      }
-      final detail = response.body.startsWith('{')
-          ? jsonDecode(response.body)['detail']
-          : null;
+
+    try {
+      return await transfer().timeout(
+        deadline,
+        onTimeout: () {
+          abortRequest();
+          throw StateError('Server request timed out. Try again.');
+        },
+      );
+    } on http.RequestAbortedException {
+      throw StateError('Server request cancelled.');
+    } finally {
+      finished.complete();
+      abortRequest();
+      client.close();
+    }
+  }
+
+  Future<dynamic> performSchedule(Json payload, {Future<void>? cancel}) async {
+    await init();
+    final state = await request('instagram', cancel: cancel);
+    if (state['schedule_idempotency'] != true) {
       throw StateError(
-        detail is String
-            ? detail
-            : 'Server rejected request (${response.statusCode})',
+        'Update the Rollfold server before scheduling or retrying an Instagram post.',
       );
     }
-    if (bytes) return response.bodyBytes;
-    return jsonDecode(utf8.decode(response.bodyBytes));
+    if (payload['connection_generation'] is! String) {
+      throw StateError(
+        'Instagram connection could not be verified. Open Community and reconnect.',
+      );
+    }
+    _pendingSchedule = payload;
+    // Persist the exact asset IDs and key before the call can commit remotely.
+    await _save();
+    final result = await request('schedules', body: payload, cancel: cancel);
+    await clearPendingSchedule();
+    return result;
+  }
+
+  Future<void> clearPendingSchedule() async {
+    final previous = _pendingSchedule;
+    _pendingSchedule = null;
+    try {
+      await _save();
+    } catch (_) {
+      _pendingSchedule = previous;
+      rethrow;
+    }
   }
 
   Future<void> submit(Project doc) async {
     await request('templates', body: shareLayout(doc));
   }
 
-  Future<String> upload(File f) async =>
-      (await request('assets', file: f))['id'];
+  Future<String> upload(File f, {Future<void>? cancel}) async =>
+      (await request('assets', file: f, cancel: cancel))['id'];
 }
 
 Future<Piece?> remoteEffect(
@@ -150,14 +432,50 @@ Future<Piece?> remoteEffect(
   throw StateError('AI job timed out.');
 }
 
-Future<void> schedule(BuildContext context, List<File> files) async {
+Future<void> schedule(
+  BuildContext context,
+  List<File> files, {
+  Future<void>? cancel,
+}) async {
   final server = Server.instance;
+  await server.init();
+  if (!context.mounted) return;
+  if (server.token.isEmpty) throw StateError('Sign in from Community first.');
+  if (server._pendingSchedule case final pending?) {
+    final action = await sheet<String>(context, 'Pending Instagram schedule', [
+      const Text(
+        'The previous request did not finish locally. Retry the same submission or check Community before discarding it.',
+      ),
+      ListTile(
+        title: const Text('Retry pending schedule'),
+        onTap: () => Navigator.pop(context, 'retry'),
+      ),
+      ListTile(
+        title: const Text('Discard pending request'),
+        onTap: () => Navigator.pop(context, 'discard'),
+      ),
+    ]);
+    if (!context.mounted || action == null) return;
+    if (action == 'retry') {
+      final result = await server.performSchedule(pending, cancel: cancel);
+      if (context.mounted) message(context, _scheduleMessage(result));
+    } else {
+      await server.clearPendingSchedule();
+    }
+    return;
+  }
   if (files.any((f) => f.path.endsWith('.png'))) {
     throw StateError('Select JPG for Instagram.');
   }
-  final state = await server.request('instagram');
+  final state = await server.request('instagram', cancel: cancel);
   if (state['connected'] != true) {
     throw StateError('Connect professional Instagram account in Community.');
+  }
+  final generation = state['connection_generation'];
+  if (state['schedule_idempotency'] != true || generation is! String) {
+    throw StateError(
+      'Update the Rollfold server before scheduling an Instagram post.',
+    );
   }
   if (!context.mounted) return;
   final now = DateTime.now();
@@ -185,18 +503,27 @@ Future<void> schedule(BuildContext context, List<File> files) async {
   }
   final ids = <String>[];
   for (final f in files) {
-    ids.add(await server.upload(f));
+    ids.add(await server.upload(f, cancel: cancel));
   }
-  await server.request(
-    'schedules',
-    body: {
-      'assets': ids,
-      'when': when.millisecondsSinceEpoch / 1000,
-      'caption': caption,
-    },
-  );
-  if (context.mounted) message(context, 'Queued. Check status in Community.');
+  final random = Random.secure();
+  final key = base64UrlEncode(List.generate(24, (_) => random.nextInt(256)));
+  final result = await server.performSchedule({
+    'assets': ids,
+    'when': when.millisecondsSinceEpoch / 1000,
+    'caption': caption,
+    'idempotency_key': key,
+    'connection_generation': generation,
+  }, cancel: cancel);
+  if (context.mounted) message(context, _scheduleMessage(result));
 }
+
+String _scheduleMessage(dynamic result) => switch (result['state']) {
+  'queued' => 'Queued. Check status in Community.',
+  'cancelled' => 'This submission was cancelled. No new post was queued.',
+  'done' => 'This submission already published. No new post was queued.',
+  'verify' => 'Publication needs review. Check Instagram and Community.',
+  _ => 'Submission status: ${result['state']}. Check Community.',
+};
 
 class OnlinePage extends StatefulWidget {
   final ValueChanged<Project> onUse;
@@ -207,6 +534,7 @@ class OnlinePage extends StatefulWidget {
 
 class _OnlinePage extends State<OnlinePage> {
   final server = Server.instance;
+  final _disposed = Completer<void>();
   final url = TextEditingController(),
       name = TextEditingController(),
       password = TextEditingController();
@@ -230,13 +558,17 @@ class _OnlinePage extends State<OnlinePage> {
     super.initState();
     guard(() async {
       await server.init();
+      if (!mounted) return;
       url.text = server.host;
-      if (server.host.isNotEmpty) await refresh();
+      if (server.host.isNotEmpty && !server._accountDeletionPending) {
+        await refresh();
+      }
     });
   }
 
   @override
   void dispose() {
+    _disposed.complete();
     url.dispose();
     name.dispose();
     password.dispose();
@@ -244,6 +576,7 @@ class _OnlinePage extends State<OnlinePage> {
   }
 
   Future<void> guard(Future<void> Function() fn) async {
+    if (busy || !mounted) return;
     setState(() => busy = true);
     try {
       await fn();
@@ -255,55 +588,55 @@ class _OnlinePage extends State<OnlinePage> {
         );
       }
     } finally {
+      if (server.token.isEmpty || server._accountDeletionPending) {
+        jobs = [];
+        connected = false;
+      }
       if (mounted) setState(() => busy = false);
     }
   }
 
   Future<void> refresh() async {
-    templates = await server.request('templates', anonymous: true);
+    jobs = [];
+    connected = false;
+    templates = await server.request(
+      'templates',
+      anonymous: true,
+      cancel: _disposed.future,
+    );
     saved =
         (jsonDecode(await Server.storage.read(key: favoriteKey) ?? '[]')
                 as List)
             .cast<String>()
             .toSet();
     if (server.token.isNotEmpty) {
-      connected = (await server.request('instagram'))['connected'];
-      jobs = await server.request('schedules');
+      connected = (await server.request(
+        'instagram',
+        cancel: _disposed.future,
+      ))['connected'];
+      jobs = await server.request('schedules', cancel: _disposed.future);
     }
   }
 
   void login(String action) => guard(() async {
-    final uri = Uri.tryParse(url.text.trim());
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      throw StateError('Enter your HTTPS server address.');
-    }
-    server.host = uri.origin;
-    final result = await server.request(
+    jobs = [];
+    connected = false;
+    await server.authenticate(
       action,
-      body: {'username': name.text.trim(), 'password': password.text},
-      anonymous: true,
+      url.text,
+      name.text.trim(),
+      password.text,
+      cancel: _disposed.future,
     );
-    server.token = result['token'];
+    if (!mounted) return;
     password.clear();
-    await server.save();
     await refresh();
   });
   Future<void> signOut(String action) async {
-    try {
-      await server.request(
-        action,
-        method: action == 'logout' ? 'POST' : 'DELETE',
-      );
-    } finally {
-      server.token = '';
-      jobs = [];
-      templates = [];
-      connected = false;
-      await server.save();
-    }
+    await server.endSession(action, cancel: _disposed.future);
+    jobs = [];
+    templates = [];
+    connected = false;
   }
 
   @override
@@ -311,7 +644,7 @@ class _OnlinePage extends State<OnlinePage> {
     appBar: AppBar(
       title: const Text('Community'),
       actions: [
-        if (server.host.isNotEmpty)
+        if (server.host.isNotEmpty && !server._accountDeletionPending)
           IconButton(
             onPressed: busy ? null : () => guard(refresh),
             icon: const Icon(Icons.refresh),
@@ -324,7 +657,15 @@ class _OnlinePage extends State<OnlinePage> {
         padding: const EdgeInsets.all(20),
         children: [
           if (busy) const LinearProgressIndicator(),
-          if (server.token.isEmpty) ...[
+          if (server._accountDeletionPending) ...[
+            const Text(
+              'Account deletion is awaiting confirmation. Retry to check the same request.',
+            ),
+            FilledButton(
+              onPressed: busy ? null : () => guard(() => signOut('account')),
+              child: const Text('Confirm pending deletion'),
+            ),
+          ] else if (server.token.isEmpty) ...[
             const Text('Optional self-hosted tools', style: StudioType.heading),
             const SizedBox(height: 10),
             const Text(
@@ -354,11 +695,11 @@ class _OnlinePage extends State<OnlinePage> {
             Row(
               children: [
                 FilledButton(
-                  onPressed: () => login('login'),
+                  onPressed: busy ? null : () => login('login'),
                   child: const Text('Sign in'),
                 ),
                 TextButton(
-                  onPressed: () => login('register'),
+                  onPressed: busy ? null : () => login('register'),
                   child: const Text('Create account'),
                 ),
               ],

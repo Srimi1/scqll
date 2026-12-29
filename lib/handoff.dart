@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:path_provider/path_provider.dart';
+
 import 'drafts.dart';
 import 'fold.dart';
 import 'media.dart';
@@ -13,19 +15,32 @@ class Handoff {
   static const _signature = 'ROLLFOLD1';
   static const _maxSize = 512 * 1024 * 1024;
   static const _maxManifest = 2 * 1024 * 1024;
+  static const _maxSlideStickers = 300, _maxPhotoStickers = 100;
+  static const _shareFolder = 'rollfold-share-';
+  static const _shareLifetime = Duration(days: 1);
   static const _invalid = FormatException('Invalid or oversized Rollfold file');
+  static const _tooLarge = FormatException(
+    'Editable copies must be under 512 MB. Remove photos and try again.',
+  );
 
   static Set<String> _files(Project doc) {
-    if (doc.fold == null ||
-        doc.layers.length > 30 ||
-        doc.canvasPaper.scraps.length > 300) {
+    if (doc.fold == null || doc.layers.length > 30) {
       throw _invalid;
     }
+    if (doc.canvasPaper.scraps.length > _maxSlideStickers) {
+      throw const FormatException(
+        'Remove slide stickers until $_maxSlideStickers or fewer remain, then share again.',
+      );
+    }
     final keys = <String>{};
-    for (final p in doc.layers) {
-      if (!RegExp(r'^photo-[0-9]{1,3}\.photo$').hasMatch(p.path) ||
-          p.photoStyle.paper.scraps.length > 100) {
+    for (final (index, p) in doc.layers.indexed) {
+      if (!RegExp(r'^photo-[0-9]{1,3}\.photo$').hasMatch(p.path)) {
         throw _invalid;
+      }
+      if (p.photoStyle.paper.scraps.length > _maxPhotoStickers) {
+        throw FormatException(
+          'Photo ${index + 1} has too many stickers. Keep $_maxPhotoStickers or fewer, then share again.',
+        );
       }
       keys.add(p.path);
       final subject = p.photoStyle.paper.subject;
@@ -37,6 +52,56 @@ class Handoff {
     return keys;
   }
 
+  /// A native share picker can return as soon as a destination is selected.
+  /// Retain the file in the app cache while that destination reads it.
+  static Future<File> prepareShare(Project doc, MediaPool pool) async {
+    final cache = await getTemporaryDirectory();
+    await _pruneShares(cache);
+    final scratch = await cache.createTemp(_shareFolder);
+    final file = File('${scratch.path}/Story.rollfold');
+    try {
+      await write(doc, pool, file);
+      return file;
+    } catch (_) {
+      await _deleteShare(scratch);
+      rethrow;
+    }
+  }
+
+  /// Runs opportunistically when the app opens or prepares another share.
+  static Future<void> cleanupSharedCopies() async {
+    try {
+      await _pruneShares(await getTemporaryDirectory());
+    } on Exception {
+      // A cache lookup must never block the library from opening.
+    }
+  }
+
+  static Future<void> _pruneShares(Directory cache) async {
+    try {
+      final cutoff = DateTime.now().subtract(_shareLifetime);
+      await for (final entry in cache.list(followLinks: false)) {
+        if (entry is Directory &&
+            entry.uri.pathSegments.reversed
+                .firstWhere((part) => part.isNotEmpty)
+                .startsWith(_shareFolder) &&
+            (await entry.stat()).modified.isBefore(cutoff)) {
+          await _deleteShare(entry);
+        }
+      }
+    } on FileSystemException {
+      // Cache eviction can race us. Future launches can retry cleanup.
+    }
+  }
+
+  static Future<void> _deleteShare(Directory directory) async {
+    try {
+      await directory.delete(recursive: true);
+    } on FileSystemException {
+      // Treat cache cleanup separately from share errors.
+    }
+  }
+
   static Future<void> write(
     Project doc,
     MediaPool pool,
@@ -44,7 +109,11 @@ class Handoff {
   ) async {
     final keys = _files(doc);
     final manifest = utf8.encode(jsonEncode(doc.toJson()));
-    if (manifest.length > _maxManifest) throw _invalid;
+    if (manifest.length > _maxManifest) {
+      throw const FormatException(
+        'The editable layout is too large. Remove decorations and try again.',
+      );
+    }
     final output = destination.openWrite();
     void length(int n) =>
         output.add((ByteData(4)..setUint32(0, n)).buffer.asUint8List());
@@ -57,7 +126,8 @@ class Handoff {
         final file = pool.file(key);
         final size = await file.length();
         total += 4 + size;
-        if (size <= 0 || total > _maxSize) throw _invalid;
+        if (size <= 0) throw _invalid;
+        if (total > _maxSize) throw _tooLarge;
         length(size);
         await output.addStream(file.openRead());
       }

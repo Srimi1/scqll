@@ -100,6 +100,23 @@ Future<Set<String>?> selectPhotos(
   );
 }
 
+/// The selected photos are the only private content carried into this copy.
+Project revealLayout(
+  Project source,
+  Piece before,
+  Piece after, {
+  double? blend,
+}) => Project(
+  source.id,
+  'Swipe reveal',
+  blend == null ? 2 : 1,
+  source.ratio,
+  [before, blend == null ? after.set(x: 1080) : after.set(opacity: blend)],
+  bg: source.bg,
+  end: source.end,
+  canvasPaper: source.canvasPaper.attach([]),
+);
+
 Future<Project?> revealCopy(
   BuildContext context,
   Project source,
@@ -150,12 +167,11 @@ Future<Project?> revealCopy(
                       );
                     }),
                     child: SlideThumb(
-                      source.edit(
-                        slides: 1,
-                        layers: [
-                          photos.first,
-                          photos.last.set(opacity: opacity),
-                        ],
+                      revealLayout(
+                        source,
+                        photos.first,
+                        photos.last,
+                        blend: opacity,
                       ),
                       images: images,
                     ),
@@ -202,11 +218,7 @@ Future<Project?> revealCopy(
             FilledButton(
               onPressed: () => Navigator.pop(
                 ctx,
-                source.edit(
-                  name: 'Swipe reveal',
-                  slides: 2,
-                  layers: [photos.first, photos.last.set(x: 1080)],
-                ),
+                revealLayout(source, photos.first, photos.last),
               ),
               child: const Text('Create freeform copy'),
             ),
@@ -233,6 +245,10 @@ Project itinerary(Project source, List<String> stops) {
   return source.edit(
     name: 'Trip · ${stops.first}',
     slides: source.slides + 1,
+    canvasPaper: source.canvasPaper.attach([
+      for (final sticker in source.canvasPaper.scraps)
+        sticker.edit({'page': sticker.slide(source.slides) + 1}),
+    ]),
     layers: [
       for (final p in source.layers) p.set(x: p.x + 1080),
       Piece(

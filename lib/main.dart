@@ -17,12 +17,14 @@ import 'editor.dart';
 import 'media.dart';
 import 'fonts.dart';
 import 'online.dart';
+import 'picker_recovery.dart';
 import 'studio_layout.dart';
 
 final library = Provider<Drafts>((_) => throw StateError('Missing library'));
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = Drafts(await getApplicationSupportDirectory());
+  await store.pruneInterruptedImports();
   LicenseRegistry.addLicense(() async* {
     for (final f in fonts) {
       yield LicenseEntryWithLineBreaks([
@@ -67,12 +69,18 @@ class _Home extends ConsumerState<Home> {
   final mood = ValueNotifier(0.0);
   ui.Image? heroPhoto;
   ui.Image? samplePhotos;
+  RecoveredMedia? recovered;
+  bool checkingPicker = false, openingPicker = false;
+  bool pickerFailed = false, libraryFailed = false;
+  int pendingDeletions = 0, refreshSequence = 0;
   @override
   void initState() {
     super.initState();
     scroll.addListener(updateMood);
     refresh();
     loadPhotography();
+    loadRecovered(retrieve: true);
+    Handoff.cleanupSharedCopies();
   }
 
   void updateMood() {
@@ -122,12 +130,42 @@ class _Home extends ConsumerState<Home> {
   }
 
   Future<void> refresh() async {
-    final docs = await db.list(), stars = await db.favorites();
-    if (mounted) {
+    final sequence = ++refreshSequence;
+    try {
+      final store = db;
+      final deletions = await store.retryDeletions();
+      final docs = await store.list(), stars = await store.favorites();
+      if (!mounted || sequence != refreshSequence) return;
       setState(() {
         drafts = docs;
         favorites = stars;
+        pendingDeletions = deletions;
+        libraryFailed = false;
       });
+    } catch (_) {
+      if (mounted && sequence == refreshSequence) {
+        setState(() => libraryFailed = true);
+      }
+    }
+  }
+
+  Future<void> loadRecovered({bool retrieve = false}) async {
+    if (!Platform.isAndroid || checkingPicker) return;
+    setState(() => checkingPicker = true);
+    try {
+      final media = retrieve
+          ? await RecoveredMedia.retrieve(db)
+          : await RecoveredMedia.fromStore(db);
+      if (mounted) {
+        setState(() {
+          recovered = media;
+          pickerFailed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => pickerFailed = true);
+    } finally {
+      if (mounted) setState(() => checkingPicker = false);
     }
   }
 
@@ -148,35 +186,95 @@ class _Home extends ConsumerState<Home> {
   }
 
   Future<void> pickPhotos() async {
+    if (openingPicker || checkingPicker) return;
+    if (recovered != null) {
+      message(
+        context,
+        'Finish or discard your previous photo selection first.',
+      );
+      return;
+    }
+    setState(() => openingPicker = true);
     try {
-      final files = await ImagePicker().pickMultiImage(
-        requestFullMetadata: false,
-        limit: 30,
+      final pick = MediaPick(
+        Project.blank(1, '4:5').edit(name: 'Photo story'),
+        MediaPickMode.fold,
       );
+      final files = await pick.select(db);
       if (!mounted || files.isEmpty) return;
-      if (files.length < 2 || files.length > 30) {
-        message(context, 'Select 2–30 photos for Magic Fold.');
-        return;
-      }
-      await open(
-        Project.blank(
-          (files.length / 2).ceil(),
-          '4:5',
-        ).edit(name: 'Photo story'),
-        'Photos',
-        files,
-      );
+      await openPickedFold(pick, files);
     } catch (e) {
       if (mounted) {
         message(
           context,
-          'Could not open photos. Check photo permissions and retry.',
+          e is StateError
+              ? e.message
+              : 'Could not open photos. Check photo permissions and retry.',
         );
       }
+    } finally {
+      if (mounted) setState(() => openingPicker = false);
     }
   }
 
-  Future<void> open(Project doc, [String? mode, List<XFile>? files]) async {
+  Future<void> openPickedFold(MediaPick pick, List<XFile> files) async {
+    if (files.length < 2 || files.length > 30) {
+      if (Platform.isAndroid) await db.forgetPick(pick.project.id);
+      if (mounted) {
+        setState(() => recovered = null);
+        message(context, 'Select 2–30 photos for Magic Fold.');
+      }
+      return;
+    }
+    await open(
+      pick.project.edit(slides: (files.length / 2).ceil()),
+      'Photos',
+      files,
+    );
+  }
+
+  Future<void> resumeRecovered({bool discard = false}) async {
+    final media = recovered;
+    if ((!discard && media == null) || openingPicker || checkingPicker) return;
+    setState(() => openingPicker = true);
+    try {
+      if (discard) {
+        await db.discardPicker();
+        if (mounted) {
+          setState(() {
+            recovered = null;
+            pickerFailed = false;
+          });
+        }
+      } else if (media != null) {
+        await db.checkPickDestination(media.pick.project.id);
+        if (!mounted) return;
+        if (media.pick.mode == MediaPickMode.fold) {
+          await openPickedFold(media.pick, media.files);
+        } else {
+          await open(media.pick.project, null, null, media);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        message(
+          context,
+          e is StateError
+              ? e.message
+              : 'Could not finish recovering the selection.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => openingPicker = false);
+    }
+  }
+
+  Future<void> open(
+    Project doc, [
+    String? mode,
+    List<XFile>? files,
+    RecoveredMedia? recovery,
+  ]) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -187,10 +285,13 @@ class _Home extends ConsumerState<Home> {
                 files: files,
                 sample: mode == 'Sample' ? samplePhotos : null,
               )
-            : Editor(doc, db, mode: mode),
+            : Editor(doc, db, mode: mode, recovered: recovery),
       ),
     );
-    if (mounted) await refresh();
+    if (mounted) {
+      await refresh();
+      if (mounted) await loadRecovered();
+    }
   }
 
   Future<void> create([String? mode]) async {
@@ -275,7 +376,7 @@ class _Home extends ConsumerState<Home> {
         onPressed: () => showAboutDialog(
           context: context,
           applicationName: 'Rollfold',
-          applicationVersion: '0.1.0',
+          applicationVersion: '0.1.1',
           applicationLegalese: 'AGPL-3.0-only · Offline by default',
         ),
       ),
@@ -362,15 +463,30 @@ class _Home extends ConsumerState<Home> {
           return SizedBox(
             width: cardWidth,
             child: StudioCard(
-              onTap: () => open(draft),
+              onTap: () {
+                if (checkingPicker) return;
+                if (recovered?.pick.project.id == draft.id) {
+                  resumeRecovered();
+                } else {
+                  open(draft);
+                }
+              },
               onLongPress: () async {
                 if (await confirm(
                   context,
                   'Delete ${draft.name}?',
                   'This removes the draft and its imported media.',
                 )) {
-                  await db.remove(draft.id);
-                  await refresh();
+                  if (!mounted) return;
+                  try {
+                    await db.remove(draft.id);
+                  } catch (_) {
+                    if (mounted) {
+                      message(context, 'Could not finish deleting this draft.');
+                    }
+                  }
+                  if (mounted) await refresh();
+                  if (mounted) await loadRecovered();
                 }
               },
               child: Column(
@@ -525,6 +641,65 @@ class _Home extends ConsumerState<Home> {
                             ),
                             const SizedBox(height: 16),
                             quickActions(grid),
+                            if (libraryFailed || pendingDeletions > 0)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  libraryFailed
+                                      ? 'Could not load your drafts.'
+                                      : 'Some draft files still need to be deleted.',
+                                ),
+                                trailing: TextButton(
+                                  onPressed: refresh,
+                                  child: const Text('Retry'),
+                                ),
+                              ),
+                            if (pickerFailed) ...[
+                              const SizedBox(height: 16),
+                              const Text(
+                                'Could not recover your media selection.',
+                              ),
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  TextButton(
+                                    onPressed: checkingPicker || openingPicker
+                                        ? null
+                                        : () => loadRecovered(retrieve: true),
+                                    child: const Text('Retry recovery'),
+                                  ),
+                                  TextButton(
+                                    onPressed: checkingPicker || openingPicker
+                                        ? null
+                                        : () => resumeRecovered(discard: true),
+                                    child: const Text('Discard selection'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (recovered != null) ...[
+                              const SizedBox(height: 16),
+                              const Text(
+                                'An interrupted media selection is ready.',
+                              ),
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  FilledButton(
+                                    onPressed: openingPicker
+                                        ? null
+                                        : () => resumeRecovered(),
+                                    child: const Text('Finish import'),
+                                  ),
+                                  TextButton(
+                                    onPressed: openingPicker
+                                        ? null
+                                        : () => resumeRecovered(discard: true),
+                                    child: const Text('Discard selection'),
+                                  ),
+                                ],
+                              ),
+                            ],
                             if (drafts.isNotEmpty) ...[
                               const SizedBox(height: 30),
                               sectionHeading('Recent projects'),

@@ -9,6 +9,9 @@ class FoldSettings {
   final bool locked;
   final String layout;
   final Map<String, Rect> focus;
+
+  /// Calendar months explicitly assigned to photos in Year recap.
+  final Map<String, DateTime> recapDates;
   final int seed;
   final double gap;
   FoldSettings({
@@ -17,11 +20,17 @@ class FoldSettings {
     this.layout = 'auto',
     this.locked = false,
     Map<String, Rect> focus = const {},
+    Map<String, DateTime> recapDates = const {},
     this.seed = 0,
     this.gap = 12,
   }) : order = List.unmodifiable(order),
        pairs = Set.unmodifiable(pairs),
-       focus = Map.unmodifiable(focus) {
+       focus = Map.unmodifiable(focus),
+       recapDates = Map.unmodifiable({
+         for (final id in order)
+           if (recapDates[id] case final date?)
+             id: DateTime(date.year, date.month),
+       }) {
     if (order.length < 2 ||
         order.length > 30 ||
         order.toSet().length != order.length ||
@@ -54,6 +63,7 @@ class FoldSettings {
     String? layout,
     bool? locked,
     Map<String, Rect>? focus,
+    Map<String, DateTime>? recapDates,
     int? seed,
     double? gap,
   }) => FoldSettings(
@@ -62,6 +72,7 @@ class FoldSettings {
     layout: layout ?? this.layout,
     locked: locked ?? this.locked,
     focus: focus ?? this.focus,
+    recapDates: recapDates ?? this.recapDates,
     seed: seed ?? this.seed,
     gap: gap ?? this.gap,
   );
@@ -124,6 +135,11 @@ class FoldSettings {
       for (final e in focus.entries)
         e.key: [e.value.left, e.value.top, e.value.right, e.value.bottom],
     },
+    if (recapDates.isNotEmpty)
+      'recapDates': {
+        for (final e in recapDates.entries)
+          e.key: [e.value.year, e.value.month],
+      },
   };
   factory FoldSettings.fromJson(Map<String, dynamic> json) {
     final focus = <String, Rect>{};
@@ -136,6 +152,16 @@ class FoldSettings {
         v[3].toDouble(),
       );
     }
+    final recapDates = <String, DateTime>{};
+    if (json['recapDates'] case final Map values) {
+      for (final entry in values.entries) {
+        if (entry case MapEntry(key: String id, value: [int year, int month])) {
+          if (year >= 1900 && year <= 9999 && month >= 1 && month <= 12) {
+            recapDates[id] = DateTime(year, month);
+          }
+        }
+      }
+    }
     return FoldSettings(
       order: (json['order'] as List).cast<String>(),
       pairs: (json['pairs'] as List).cast<String>().toSet(),
@@ -145,6 +171,7 @@ class FoldSettings {
       locked: json['locked'],
       seed: json['seed'],
       focus: focus,
+      recapDates: recapDates,
       gap: (json['gap'] as num).toDouble(),
     );
   }

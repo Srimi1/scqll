@@ -43,6 +43,7 @@ class _FoldEditor extends State<FoldEditor> {
   late final pool = MediaPool(widget.drafts.folder(doc.id));
   final aspects = <String, double>{};
   final undo = <Project>[], redo = <Project>[];
+  Project? _lengthBeforeDrag;
   final strip = ScrollController();
   Future<void> pending = Future.value();
   String? selected, pairStart, error;
@@ -65,16 +66,32 @@ class _FoldEditor extends State<FoldEditor> {
 
   Future<void> load() async {
     final fresh = doc.fold == null;
+    final drafts = widget.drafts;
+    final atlas = widget.sample;
+    final files = widget.files;
+    Directory? staged;
     try {
       if (fresh) {
-        await pool.dir.create(recursive: true);
-        final atlas = widget.sample;
-        final n = atlas == null ? widget.files!.length : 12;
+        final n = atlas == null ? (files?.length ?? 0) : 12;
+        if (n < 2 || n > 30) {
+          throw const FormatException('Magic Fold needs 2–30 photos.');
+        }
+        if (await pool.dir.exists()) {
+          if (await drafts.contains(doc.id)) {
+            throw StateError('Draft already exists');
+          }
+          // A previous import may have been interrupted before committing.
+          await pool.dir.delete(recursive: true);
+        }
+        final parent = await pool.dir.parent.create(recursive: true);
+        staged = await parent.createTemp('.fold-import-${doc.id}-');
         final paths = <String>[];
         for (int i = 0; i < n; i++) {
+          if (!mounted) return;
           final id = 'photo-$i.photo';
+          final photo = File('${staged.path}/$id');
           if (atlas == null) {
-            await widget.files![i].saveTo(pool.file(id).path);
+            await files![i].saveTo(photo.path);
           } else {
             final w = atlas.width ~/ 4, h = atlas.height ~/ 3;
             final recorder = ui.PictureRecorder();
@@ -97,7 +114,7 @@ class _FoldEditor extends State<FoldEditor> {
               final bytes = await image.toByteData(
                 format: ui.ImageByteFormat.png,
               );
-              await pool.file(id).writeAsBytes(bytes!.buffer.asUint8List());
+              await photo.writeAsBytes(bytes!.buffer.asUint8List());
             } finally {
               image.dispose();
             }
@@ -110,7 +127,10 @@ class _FoldEditor extends State<FoldEditor> {
         );
       }
       for (final id in rules.order) {
-        final image = await decode(pool.file(id), 480);
+        final file = staged == null
+            ? pool.file(id)
+            : File('${staged.path}/$id');
+        final image = await decode(file, 480);
         if (!mounted) {
           image.dispose();
           return;
@@ -118,12 +138,15 @@ class _FoldEditor extends State<FoldEditor> {
         pool.images[id] = image;
         aspects[id] = image.width / image.height;
       }
-      for (final p in doc.layers) {
-        await pool.ensure(p);
-      }
-      if (fresh) {
+      if (staged != null) {
         doc = compose(doc, rules, aspects);
-        await widget.drafts.save(doc);
+        staged = await staged.rename(pool.dir.path);
+        await drafts.finishPickedDraft(doc);
+        staged = null;
+      } else {
+        for (final p in doc.layers) {
+          await pool.ensure(p);
+        }
       }
       if (mounted) {
         setState(() {
@@ -132,13 +155,6 @@ class _FoldEditor extends State<FoldEditor> {
         });
       }
     } catch (_) {
-      if (fresh) {
-        try {
-          await widget.drafts.remove(doc.id);
-        } catch (_) {
-          // Storage failure should never disable navigation.
-        }
-      }
       if (mounted) {
         setState(() {
           loading = false;
@@ -146,6 +162,14 @@ class _FoldEditor extends State<FoldEditor> {
               ? 'Could not import photos. Check file access and free space.'
               : 'Photo unavailable. Your draft has been kept.';
         });
+      }
+    } finally {
+      if (staged != null) {
+        try {
+          await staged.delete(recursive: true);
+        } on FileSystemException {
+          // A failed cleanup must not disable navigation.
+        }
       }
     }
   }
@@ -164,6 +188,7 @@ class _FoldEditor extends State<FoldEditor> {
 
   Future<void> leave() async {
     if (loading || closing || copying) return;
+    _finishSlideDrag();
     setState(() => closing = true);
     if (error == null) {
       if (savingFailed) save();
@@ -208,18 +233,47 @@ class _FoldEditor extends State<FoldEditor> {
     });
   }
 
+  void _recordUndo(Project previous) {
+    undo.add(previous);
+    if (undo.length > 80) undo.removeAt(0);
+    redo.clear();
+  }
+
   void update(Project next, {bool record = true}) {
-    if (record) {
-      undo.add(doc);
-      if (undo.length > 80) undo.removeAt(0);
-      redo.clear();
-    }
+    _finishSlideDrag();
+    if (record) _recordUndo(doc);
     setState(() {
       doc = next;
       pairStart = null;
     });
     save();
     showSelected();
+  }
+
+  void _previewSlideCount(int count) {
+    if (doc.slides == count) return;
+    final next = compose(doc.edit(slides: count), rules, aspects);
+    if (_lengthBeforeDrag == null) {
+      update(next);
+      return;
+    }
+    setState(() {
+      doc = next;
+      pairStart = null;
+    });
+    showSelected();
+  }
+
+  void _finishSlideDrag() {
+    final before = _lengthBeforeDrag;
+    _lengthBeforeDrag = null;
+    if (before == null) return;
+    if (doc.slides == before.slides) {
+      setState(() => doc = before);
+      return;
+    }
+    setState(() => _recordUndo(before));
+    save();
   }
 
   void reflow({FoldSettings? settings, int? slides, String? ratio, int? bg}) {
@@ -592,11 +646,8 @@ class _FoldEditor extends State<FoldEditor> {
     final box = context.findRenderObject()! as RenderBox;
     final origin = box.localToGlobal(Offset.zero) & box.size;
     setState(() => copying = true);
-    Directory? scratch;
     try {
-      scratch = await Directory.systemTemp.createTemp('rollfold-share-');
-      final file = File('${scratch.path}/Story.rollfold');
-      await Handoff.write(doc, pool, file);
+      final file = await Handoff.prepareShare(doc, pool);
       if (mounted) {
         await SharePlus.instance.share(
           ShareParams(
@@ -605,16 +656,14 @@ class _FoldEditor extends State<FoldEditor> {
           ),
         );
       }
+    } on FormatException catch (e) {
+      if (mounted) message(context, e.message);
     } catch (_) {
       if (mounted) {
-        message(
-          context,
-          'Could not share. Editable copies must be under 512 MB.',
-        );
+        message(context, 'Could not share. Check storage and try again.');
       }
     } finally {
       if (mounted) setState(() => copying = false);
-      if (scratch != null) await scratch.delete(recursive: true);
     }
   }
 
@@ -940,15 +989,14 @@ class _FoldEditor extends State<FoldEditor> {
         ),
         if (options.length > 1)
           Slider(
+            key: const ValueKey('fold-slide-count'),
             value: options.indexOf(doc.slides).toDouble(),
             max: (options.length - 1).toDouble(),
             divisions: options.length - 1,
             semanticFormatterCallback: (v) => '${options[v.round()]} slides',
-            onChanged: (v) {
-              if (doc.slides != options[v.round()]) {
-                reflow(slides: options[v.round()]);
-              }
-            },
+            onChangeStart: (_) => _lengthBeforeDrag = doc,
+            onChanged: (v) => _previewSlideCount(options[v.round()]),
+            onChangeEnd: (_) => _finishSlideDrag(),
           )
         else
           const Text('Unlock cover or unpair photos to change length.'),

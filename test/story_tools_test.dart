@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flowframe/drafts.dart';
 import 'package:flowframe/fold.dart';
+import 'package:flowframe/paper.dart';
 import 'package:flowframe/personal_style.dart';
 import 'package:flowframe/photo_effects.dart';
 import 'package:flowframe/photo_insights.dart';
@@ -30,8 +31,13 @@ void main() {
     expect(doc.layers, hasLength(5));
   });
   test('route adds a cover and shifts original layers once', () {
-    final trip = itinerary(doc, ['Mumbai', 'Goa', 'Kochi']);
+    final original = doc.edit(
+      canvasPaper: const Paper(scraps: [Scrap('note', page: 1, text: 'Goa')]),
+    );
+    final trip = itinerary(original, ['Mumbai', 'Goa', 'Kochi']);
     expect(trip.slides, 4);
+    expect(trip.canvasPaper.scraps.single.page, 2);
+    expect(original.canvasPaper.scraps.single.page, 1);
     expect(
       trip.layers.take(5).map((p) => p.x),
       doc.layers.map((p) => p.x + 1080),
@@ -42,6 +48,25 @@ void main() {
       'Goa',
       'Kochi',
     ]);
+  });
+  test('reveal preview and copy omit all original slide stickers', () {
+    final original = doc.edit(
+      canvasPaper: const Paper(
+        material: 'graph',
+        scraps: [Scrap('place', page: 2, text: 'Private location')],
+      ),
+    );
+    final first = original.layers.first;
+    final second = original.layers[1];
+    final preview = revealLayout(original, first, second, blend: .5);
+    final copy = revealLayout(original, first, second);
+    for (final reveal in [preview, copy]) {
+      expect(reveal.layers.map((p) => p.path), [first.path, second.path]);
+      expect(reveal.canvasPaper.material, 'graph');
+      expect(reveal.canvasPaper.scraps, isEmpty);
+      expect(reveal.fold, isNull);
+    }
+    expect(original.canvasPaper.scraps.single.text, 'Private location');
   });
   test('colors and similar images stay local', () {
     final red = Uint8List.fromList([255, 0, 0, 255]);

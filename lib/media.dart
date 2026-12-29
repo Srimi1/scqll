@@ -33,17 +33,47 @@ Future<void> transcode(List<String> args) async {
 
 String uniqueName() => DateTime.now().microsecondsSinceEpoch.toString();
 
-Future<ui.Image> decode(File file, int width) async {
+const _maxSourcePixels = 100 * 1000 * 1000;
+const _maxImagePixels = 12 * 1000 * 1000;
+const _tileImagePixels = 28 * 1000 * 1000;
+
+Future<ui.Image> decode(
+  File file,
+  int width, {
+  int pixelBudget = _maxImagePixels,
+}) async {
   final data = await ui.ImmutableBuffer.fromFilePath(file.path);
-  final codec = await ui.instantiateImageCodecFromBuffer(
-    data,
-    targetWidth: width,
-    allowUpscaling: false,
-  );
   try {
-    return (await codec.getNextFrame()).image;
+    final descriptor = await ui.ImageDescriptor.encoded(data);
+    try {
+      final pixels = descriptor.width * descriptor.height;
+      if (pixels <= 0 || pixels > _maxSourcePixels) {
+        throw const FormatException(
+          'Image dimensions exceed the import limit.',
+        );
+      }
+      final scale = [
+        1.0,
+        width / descriptor.width,
+        math.max(2160, width) / descriptor.height,
+        math.sqrt(pixelBudget / pixels),
+      ].reduce(math.min);
+      final targetWidth = math.max(1, (descriptor.width * scale).floor());
+      final targetHeight = math.max(1, (descriptor.height * scale).floor());
+      final codec = await descriptor.instantiateCodec(
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+      );
+      try {
+        return (await codec.getNextFrame()).image;
+      } finally {
+        codec.dispose();
+      }
+    } finally {
+      descriptor.dispose();
+    }
   } finally {
-    codec.dispose();
+    data.dispose();
   }
 }
 
@@ -83,8 +113,75 @@ class MediaPool {
     return double.tryParse(info?.getDuration() ?? '') ?? 0;
   }
 
-  Future<Piece> add(XFile source, Piece slot) async {
+  Future<Piece> add(XFile source, Piece slot) async =>
+      (await addBatch([(source, slot)])).single;
+
+  /// Decode and validate all imports before any asset is attached to this pool.
+  Future<List<Piece>> addBatch(List<(XFile, Piece)> entries) async {
+    if (entries.isEmpty) return [];
     await dir.create(recursive: true);
+    final staging = MediaPool(await dir.createTemp('.import-'));
+    final imported = <Piece>[];
+    final promoted = <File>[];
+    try {
+      for (final (source, slot) in entries) {
+        if (closed) throw StateError('Import cancelled.');
+        imported.add(await staging._stage(source, slot));
+      }
+      for (final piece in imported) {
+        for (final key in [
+          piece.path,
+          if (piece.kind == 'video') '${piece.path}.jpg',
+        ]) {
+          if (closed) throw StateError('Import cancelled.');
+          final destination = file(key);
+          if (await destination.exists()) {
+            throw StateError('Media name already exists. Retry the import.');
+          }
+          promoted.add(await staging.file(key).rename(destination.path));
+        }
+      }
+      if (closed) throw StateError('Import cancelled.');
+      images.addAll(staging.images);
+      durations.addAll(staging.durations);
+      staging.images.clear();
+      return imported;
+    } catch (_) {
+      for (final file in promoted) {
+        await _removeFile(file);
+      }
+      rethrow;
+    } finally {
+      staging.dispose();
+      try {
+        await staging.dir.delete(recursive: true);
+      } on FileSystemException {
+        // A later draft deletion also removes unused staging files.
+      }
+    }
+  }
+
+  Future<void> discard(Piece piece) async {
+    await removeAsset(piece.path);
+    if (piece.kind == 'video') await removeAsset('${piece.path}.jpg');
+  }
+
+  Future<void> removeAsset(String key) async {
+    final asset = file(key);
+    images.remove(key)?.dispose();
+    durations.remove(key);
+    await _removeFile(asset);
+  }
+
+  Future<void> _removeFile(File file) async {
+    try {
+      await file.delete();
+    } on FileSystemException {
+      // Cleanup is best effort. Never replace the original import error.
+    }
+  }
+
+  Future<Piece> _stage(XFile source, Piece slot) async {
     final video =
         source.mimeType?.startsWith('video/') == true ||
         RegExp(
@@ -101,7 +198,7 @@ class MediaPool {
         '-frames:v',
         '1',
         '-vf',
-        'scale=720:-2',
+        'scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2',
         file('$key.jpg').path,
       ]);
     }
@@ -120,6 +217,9 @@ class MediaPool {
       start: 0,
     );
     await ensure(p);
+    if (video && (durations[key] ?? 0) <= 0) {
+      throw const FormatException('Video duration could not be read.');
+    }
     return video ? p.set(stop: durations[key]) : p;
   }
 
@@ -153,12 +253,16 @@ class MediaPool {
         if ((needed[p.path] ?? 0) >= size) continue;
         needed[p.path] = size;
       }
+      // Bound aggregate decoded pixel memory for this tile. Video and mask
+      // derivatives count against the same budget as the original layers.
+      final pixelsPerAsset = _tileImagePixels ~/ math.max(1, needed.length);
       for (final asset in needed.entries) {
         high[asset.key] = await decode(
           visible.contains(asset.key)
               ? still(doc.layers.firstWhere((p) => p.path == asset.key))
               : file(asset.key),
           asset.value,
+          pixelBudget: pixelsPerAsset,
         );
       }
       return await render(doc, high, index, width, background: background);
@@ -180,10 +284,19 @@ class MediaPool {
   Future<Piece> cutout(Piece p) async {
     final image = await decode(file(p.path), 2160);
     final width = image.width, height = image.height;
-    final pixels = (await image.toByteData(
-      format: ui.ImageByteFormat.rawStraightRgba,
-    ))!.buffer.asUint8List();
-    image.dispose();
+    final Uint8List pixels;
+    try {
+      final bytes = await image.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      if (bytes == null) throw StateError('Could not read photo pixels.');
+      pixels = bytes.buffer.asUint8List(
+        bytes.offsetInBytes,
+        bytes.lengthInBytes,
+      );
+    } finally {
+      image.dispose();
+    }
     final tensor = await compute(preprocess, (pixels, width, height));
     final session = await OnnxRuntime().createSessionFromAsset(
       'assets/u2netp.onnx',
@@ -198,17 +311,22 @@ class MediaPool {
                 .cast<double>(),
           );
           final key = '${uniqueName()}.png';
-          await file(key).writeAsBytes(
-            await compute(applyMask, (pixels, width, height, mask)),
-          );
-          final updated = p.set(
-            path: key,
-            photoStyle: p.photoStyle.copyWith(
-              paper: p.photoStyle.paper.edit({'subject': ''}),
-            ),
-          );
-          await ensure(updated);
-          return updated;
+          try {
+            await file(key).writeAsBytes(
+              await compute(applyMask, (pixels, width, height, mask)),
+            );
+            final updated = p.set(
+              path: key,
+              photoStyle: p.photoStyle.copyWith(
+                paper: p.photoStyle.paper.edit({'subject': ''}),
+              ),
+            );
+            await ensure(updated);
+            return updated;
+          } catch (_) {
+            await removeAsset(key);
+            rethrow;
+          }
         } finally {
           for (final out in outputs.values) {
             await out.dispose();

@@ -93,6 +93,34 @@ void main() {
     expect(next.layers.last.photoStyle.paper.scraps.single.text, 'RF');
     expect(next.layers.last.photoStyle.paper.subject, isEmpty);
   });
+  test('manual recap dates survive reopening and reflow', () {
+    final manual = DateTime(2024, 8);
+    final captured = {
+      ids[4]: DateTime(2025, 4, 20),
+      ids[5]: DateTime(2025, 5, 15),
+    };
+    final pack = applyCollection(
+      original,
+      aspects,
+      'recap',
+      captured,
+      recapDates: {ids[4]: manual},
+    );
+    final reopened = Project.fromJson(pack.toJson());
+    final reflowed = compose(reopened.edit(slides: 4), reopened.fold!, aspects);
+    final reapplied = applyCollection(reflowed, aspects, 'recap', captured);
+    expect(reapplied.fold!.recapDates, {ids[4]: manual});
+    expect(
+      reapplied.layers
+          .singleWhere((p) => p.path == ids[4])
+          .photoStyle
+          .paper
+          .scraps
+          .first
+          .text,
+      'AUG 2024',
+    );
+  });
   test(
     'editable handoff reopens offline with separate media, rejects broken copies',
     () async {
@@ -116,11 +144,15 @@ void main() {
       for (final key in [...ids, '123.png']) {
         await pool.file(key).writeAsBytes(bytes);
       }
-      await db.save(original);
+      final dated = original.edit(
+        fold: original.fold!.edit(recapDates: {ids.first: DateTime(2025, 12)}),
+      );
+      await db.save(dated);
       final file = File('${root.path}/draft.rollfold');
-      await Handoff.write(original, pool, file);
+      await Handoff.write(dated, pool, file);
       final copy = await Handoff.read(file, db);
       expect(copy.id, isNot(original.id));
+      expect(copy.fold!.recapDates, dated.fold!.recapDates);
       await db.remove(original.id);
       final free = await db.copyPhotos(copy, freeform: true);
       await db.remove(copy.id);
@@ -136,6 +168,50 @@ void main() {
       await expectLater(Handoff.read(file, db), throwsFormatException);
       expect(await db.list(), hasLength(1));
       expect(root.listSync().whereType<Directory>(), hasLength(1));
+    },
+  );
+  test(
+    'handoff explains whether slide or photo stickers exceed limits',
+    () async {
+      final root = await Directory.systemTemp.createTemp('handoff-limit');
+      addTearDown(() => root.delete(recursive: true));
+      final pool = MediaPool(root);
+      addTearDown(pool.dispose);
+      final file = File('${root.path}/Story.rollfold');
+      final slides = original.edit(
+        canvasPaper: original.canvasPaper.attach(
+          List.filled(301, const Scrap('clip')),
+        ),
+      );
+      final first = original.layers.first;
+      final photo = original.edit(
+        layers: [
+          first.set(
+            photoStyle: first.photoStyle.copyWith(
+              paper: first.photoStyle.paper.attach(
+                List.filled(101, const Scrap('clip')),
+              ),
+            ),
+          ),
+          ...original.layers.skip(1),
+        ],
+      );
+      for (final (doc, reason) in [
+        (slides, 'slide stickers'),
+        (photo, 'Photo 1'),
+      ]) {
+        await expectLater(
+          Handoff.write(doc, pool, file),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains(reason),
+            ),
+          ),
+        );
+      }
+      expect(await file.exists(), isFalse);
     },
   );
 }

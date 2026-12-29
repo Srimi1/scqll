@@ -50,6 +50,15 @@ void main() {
               stop: .4,
             ),
             const Piece(
+              kind: 'video',
+              x: 0,
+              y: 0,
+              w: 1080,
+              h: 1350,
+              path: 'first-slide-only.mp4',
+              stop: 4,
+            ),
+            const Piece(
               kind: 'sticker',
               x: 20555,
               y: 30,
@@ -80,6 +89,7 @@ void main() {
         expect(probe.stdout, contains('codec_name=aac'));
         expect(probe.stdout, contains('width=1080'));
         expect(probe.stdout, contains('height=1350'));
+        expect(probe.stdout, contains('nb_frames=12'));
         final result = await Process.run('ffmpeg', [
           '-v',
           'error',

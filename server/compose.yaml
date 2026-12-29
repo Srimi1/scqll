@@ -25,11 +25,20 @@ services:
   api:
     <<: *base
     ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
   worker:
     <<: *base
+    depends_on: &worker_dependencies
+      api: { condition: service_healthy }
+      redis: { condition: service_started }
     command: ["celery", "-A", "worker:celery", "worker", "-B", "--concurrency=2", "--schedule=/tmp/beat"]
   ai:
     <<: *base
+    depends_on: *worker_dependencies
     profiles: [ai]
     build:
       context: .

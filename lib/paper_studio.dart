@@ -584,8 +584,6 @@ class _Studio extends State<PaperStudio> {
         'mode': mode,
         'offsetX': mode == 'split' ? .06 : 0,
         'offsetY': 0,
-        if (mode == 'collage' && print.material == 'none')
-          'material': 'recycled',
       });
     } catch (e) {
       if (mounted) {
