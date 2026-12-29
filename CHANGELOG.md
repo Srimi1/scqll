@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/Srimi1/scqll/releases/tag/v0.1.2) · 2026-12-29
+
+- Rollfold is now Escape. The studio uses a monochrome interface, sunrise accents and a responsive gallery.
+- Launch, template reveals and editor transitions respect reduced-motion settings. The desktop hero responds to scrolling and pointer movement.
+- Carousel setup previews slide proportions as you change the format and count. Magic Fold and export give wide screens separate canvas and control areas.
+- Draft management supports undo after deletion. Existing drafts carry over when you update in place.
+
 ## [0.1.1](https://github.com/Srimi1/scqll/releases/tag/v0.1.1) · 2026-12-29
 
 - Swipe Reveal leaves decorations from omitted slides out of its preview and copy. Memory Map keeps stickers with their original slides, and Year Recap saves manual month assignments.

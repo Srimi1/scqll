@@ -1,6 +1,6 @@
 name: flowframe
 description: A local-first carousel studio for iPhone, Android and Mac.
-version: 0.1.1+2
+version: 0.1.2+3
 publish_to: none
 environment:
   sdk: '>=3.11.0 <4.0.0'

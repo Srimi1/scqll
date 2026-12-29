@@ -555,7 +555,7 @@ class _Home extends ConsumerState<Home> {
   void _about() => showAboutDialog(
     context: context,
     applicationName: appName,
-    applicationVersion: '0.1.1',
+    applicationVersion: '0.1.2',
     applicationLegalese: 'AGPL-3.0-only · Offline by default',
   );
 
