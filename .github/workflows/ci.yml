@@ -134,7 +134,7 @@ jobs:
           if [ "$PLATFORM" = ios ]; then
             plist=build/ios/iphonesimulator/Runner.app/Info.plist
           else
-            plist=build/macos/Build/Products/Debug/Rollfold.app/Contents/Info.plist
+            plist=build/macos/Build/Products/Debug/Escape.app/Contents/Info.plist
           fi
           plutil -extract NSPhotoLibraryUsageDescription raw "$plist"
           plutil -extract NSPhotoLibraryAddUsageDescription raw "$plist"

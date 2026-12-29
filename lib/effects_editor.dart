@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'photo_effects.dart';
 import 'scene.dart';
 import 'ui.dart';
+import 'motion.dart';
 
 typedef EffectEdit = ({Piece photo, bool allPhotos, bool copyPaper});
 
@@ -86,12 +87,15 @@ class _EffectsEditorState extends State<EffectsEditor> {
               borderRadius: BorderRadius.circular(8),
               child: Column(
                 children: [
-                  Container(
+                  AnimatedContainer(
+                    duration: motionDuration(context, 160),
                     height: 58,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
-                        color: selected ? accent : Colors.white24,
+                        color: selected
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.outlineVariant,
                       ),
                     ),
                     clipBehavior: Clip.antiAlias,
@@ -118,7 +122,9 @@ class _EffectsEditorState extends State<EffectsEditor> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: StudioType.label.copyWith(
-                      color: selected ? accent : Colors.white,
+                      color: selected
+                          ? Theme.of(context).colorScheme.primary
+                          : Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ],
@@ -234,9 +240,10 @@ class _EffectsEditorState extends State<EffectsEditor> {
         : edited;
     return DefaultTabController(
       length: 3,
+      animationDuration: motionDuration(context),
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Photo effects'),
+          title: const Text('Photo effects', style: StudioType.body),
           leading: IconButton(
             tooltip: 'Cancel effects',
             icon: const Icon(Icons.close),
@@ -274,7 +281,7 @@ class _EffectsEditorState extends State<EffectsEditor> {
               Expanded(
                 child: Container(
                   margin: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                  color: surface,
+                  color: Theme.of(context).colorScheme.surfaceContainer,
                   child: CustomPaint(
                     size: Size.infinite,
                     painter: _EffectPreview(
@@ -314,8 +321,11 @@ class _EffectsEditorState extends State<EffectsEditor> {
                   label: Text(before ? 'Show after' : 'Show before'),
                 ),
               ]),
-              const TabBar(
-                tabs: [
+              TabBar(
+                indicatorAnimation: studioMotion(context)
+                    ? TabIndicatorAnimation.elastic
+                    : TabIndicatorAnimation.linear,
+                tabs: const [
                   Tab(text: 'Looks'),
                   Tab(text: 'Adjust'),
                   Tab(text: 'Overlays'),

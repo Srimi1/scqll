@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'fonts.dart';
+import 'motion.dart';
 import 'paper.dart';
 import 'paper_art.dart';
 import 'scene.dart';
@@ -39,6 +40,7 @@ class _Studio extends State<PaperStudio> {
   int get page => widget.photo.home(widget.project?.slides ?? 1);
   Paper get paper => canvas ? canvasPaper : print;
   Scrap? get item => selection == null ? null : paper.scraps[selection!];
+  ColorScheme get scheme => Theme.of(context).colorScheme;
   bool get protected =>
       widget.project?.fold?.focus.containsKey(widget.photo.path) ?? false;
   @override
@@ -244,7 +246,7 @@ class _Studio extends State<PaperStudio> {
             shape: BoxShape.circle,
             border: Border.all(
               width: 2,
-              color: col == current ? accent : Colors.white30,
+              color: col == current ? scheme.primary : scheme.outlineVariant,
             ),
           ),
         ),
@@ -267,16 +269,19 @@ class _Studio extends State<PaperStudio> {
             onTap: () => choose(entry.key),
             child: Column(
               children: [
-                Container(
+                AnimatedContainer(
+                  duration: motionDuration(context, 160),
                   width: 82,
                   height: 64,
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     border: Border.all(
-                      color: current == entry.key ? accent : studioRaised,
+                      color: current == entry.key
+                          ? scheme.primary
+                          : scheme.surfaceContainerHigh,
                       width: 2,
                     ),
-                    color: studioRaised,
+                    color: scheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(9),
                   ),
                   child: keyName == null
@@ -298,7 +303,9 @@ class _Studio extends State<PaperStudio> {
                 Text(
                   entry.value,
                   style: StudioType.label.copyWith(
-                    color: current == entry.key ? accent : studioText,
+                    color: current == entry.key
+                        ? scheme.primary
+                        : scheme.onSurface,
                   ),
                 ),
               ],
@@ -475,7 +482,7 @@ class _Studio extends State<PaperStudio> {
     final active = item;
     return [
       samples(stickers, active?.kind, insert),
-      if (busy) const LinearProgressIndicator(),
+      if (busy) const StudioProgress(),
       const SizedBox(height: 8),
       if (active == null)
         const Text('Pick a sticker, then drag it on the preview.'),
@@ -614,7 +621,7 @@ class _Studio extends State<PaperStudio> {
           ),
       ],
     ),
-    if (busy) const LinearProgressIndicator(),
+    if (busy) const StudioProgress(),
     if (print.mode != 'none') ...[
       dial(
         print.mode == 'blur' ? 'Blur' : 'Outline',
@@ -649,7 +656,7 @@ class _Studio extends State<PaperStudio> {
         onPressed: () => Navigator.pop(context),
         icon: const Icon(Icons.close),
       ),
-      title: const Text('Paper Studio', style: TextStyle(fontSize: 18)),
+      title: const Text('Paper Studio', style: StudioType.body),
       actions: [
         FilledButton(
           onPressed: busy
@@ -690,7 +697,10 @@ class _Studio extends State<PaperStudio> {
             IconButton(
               tooltip: before ? 'Show edits' : 'Show original',
               onPressed: () => setState(() => before = !before),
-              icon: Icon(Icons.compare_outlined, color: before ? accent : null),
+              icon: Icon(
+                Icons.compare_outlined,
+                color: before ? scheme.primary : null,
+              ),
             ),
             TextButton(
               onPressed: () {
@@ -724,27 +734,42 @@ class _Studio extends State<PaperStudio> {
               child: const Text('Reset'),
             ),
           ]),
-          rail([
-            for (int i = 0; i < (widget.cutout == null ? 3 : 4); i++)
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () {
-                        if (canvas && (i == 1 || i == 3)) scope(false);
-                        setState(() {
-                          tab = i;
-                          before = false;
-                        });
-                      },
-                child: Text(
-                  ['Paper', 'Frames', 'Stickers', 'Cutout'][i],
-                  style: TextStyle(
-                    color: tab == i ? accent : studioText,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+          DefaultTabController(
+            length: widget.cutout == null ? 3 : 4,
+            initialIndex: tab,
+            animationDuration: motionDuration(context, 310),
+            child: IgnorePointer(
+              ignoring: busy,
+              child: TabBar(
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                indicatorAnimation: studioMotion(context)
+                    ? TabIndicatorAnimation.elastic
+                    : TabIndicatorAnimation.linear,
+                onTap: (index) {
+                  if (canvas && (index == 1 || index == 3)) scope(false);
+                  setState(() {
+                    tab = index;
+                    before = false;
+                  });
+                },
+                tabs: [
+                  for (final label in [
+                    'Paper',
+                    'Frames',
+                    'Stickers',
+                    if (widget.cutout != null) 'Cutout',
+                  ])
+                    Tab(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
               ),
-          ]),
+            ),
+          ),
           Expanded(
             flex: 6,
             child: ListView(

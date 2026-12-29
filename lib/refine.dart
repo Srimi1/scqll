@@ -41,7 +41,7 @@ class _Refine extends State<Refine> {
                 : () => setState(strokes.removeLast),
             icon: const Icon(Icons.undo),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () =>
                 Navigator.pop(context, strokes.expand((s) => s).toList()),
             child: const Text('Apply'),
@@ -63,7 +63,9 @@ class _Refine extends State<Refine> {
                       },
                       onPanUpdate: (d) => dab(d.localPosition, box.biggest),
                       child: ColoredBox(
-                        color: const Color(0xff746b89),
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHigh,
                         child: CustomPaint(
                           painter: _Matte(
                             image,

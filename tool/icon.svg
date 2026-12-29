@@ -1,7 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" fill="#101010"/>
-  <path fill="#F6F2EA" d="M174 347Q174 313 206 301L399 230L625 309L808 242Q850 227 850 270V677Q850 711 818 723L625 794L399 715L216 782Q174 797 174 754Z"/>
-  <path fill="#B9B5AE" d="M399 230L625 309V794L399 715Z"/>
-  <path fill="#101010" d="M174 611L324 468Q337 455 350 468L513 623L674 461Q688 447 702 459L850 582V650L690 518L527 683Q513 697 499 683L337 529L174 680Z"/>
-  <circle cx="505" cy="413" r="73" fill="#FF6045"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-72 -72 144 144">
+  <defs>
+    <clipPath id="window">
+      <path d="M-19 27V3A27 27 0 0 1 35 3V27Q35 30 32 30H-16Q-19 30-19 27Z"/>
+    </clipPath>
+  </defs>
+  <path fill="#1B2545" d="M-72-72H72V72H-72Z"/>
+  <rect x="-49" y="-37" width="76" height="75" rx="9" fill="#879CFF" transform="rotate(-15)"/>
+  <rect x="-32" y="-41" width="80" height="83" rx="10" fill="#FFF1D8"/>
+  <g clip-path="url(#window)">
+    <path fill="#1B2545" d="M-20-25H36V31H-20Z"/>
+    <path fill="#879CFF" d="M-20 26Q-1 28 12 16Q23 6 36 10V31H-20Z"/>
+  </g>
+  <circle cx="7" cy="-4" r="9" fill="#FFCD61"/>
 </svg>

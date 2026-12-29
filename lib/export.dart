@@ -308,7 +308,7 @@ class Exporter {
     final manifest = await File(
       '${root.path}/parts.txt',
     ).writeAsString(segments.join('\n'));
-    final out = File('${root.path}/Rollfold.mp4');
+    final out = File('${root.path}/Escape.mp4');
     await execute([
       '-f',
       'concat',

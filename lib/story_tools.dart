@@ -48,7 +48,7 @@ Future<Set<String>?> selectPhotos(
                   Semantics(
                     label: 'Photo ${order.indexOf(id) + 1}',
                     selected: selected.contains(id),
-                    child: GestureDetector(
+                    child: InkWell(
                       onTap: () => refresh(() {
                         if (!selected.remove(id) &&
                             (!reveal || selected.length < 2)) {

@@ -1,4 +1,4 @@
-# Contributing to Rollfold
+# Contributing to Escape
 
 Use the [issue templates](https://github.com/Srimi1/scqll/issues/new/choose) to report bugs and discuss changes. For security issues follow [SECURITY.md](SECURITY.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 

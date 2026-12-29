@@ -148,7 +148,7 @@ class _HairEditorState extends State<_HairEditor> {
             onPointerCancel: _finish,
             onPointerUp: _finish,
             child: ColoredBox(
-              color: const Color(0xff514f55),
+              color: Theme.of(context).colorScheme.surfaceContainerHigh,
               child: CustomPaint(
                 painter: _HairPainter(widget.image, _edit),
                 child: Stack(

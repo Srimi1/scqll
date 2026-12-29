@@ -8,8 +8,11 @@ import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'catalog.dart';
+import 'community_sign_in.dart';
+import 'home_motion.dart';
 import 'media.dart';
 import 'scene.dart';
+import 'studio_layout.dart';
 import 'ui.dart';
 import 'export.dart';
 
@@ -339,7 +342,7 @@ class Server {
     final state = await request('instagram', cancel: cancel);
     if (state['schedule_idempotency'] != true) {
       throw StateError(
-        'Update the Rollfold server before scheduling or retrying an Instagram post.',
+        'Update the Escape server before scheduling or retrying an Instagram post.',
       );
     }
     if (payload['connection_generation'] is! String) {
@@ -474,7 +477,7 @@ Future<void> schedule(
   final generation = state['connection_generation'];
   if (state['schedule_idempotency'] != true || generation is! String) {
     throw StateError(
-      'Update the Rollfold server before scheduling an Instagram post.',
+      'Update the Escape server before scheduling an Instagram post.',
     );
   }
   if (!context.mounted) return;
@@ -539,6 +542,7 @@ class _OnlinePage extends State<OnlinePage> {
       name = TextEditingController(),
       password = TextEditingController();
   bool busy = false, connected = false;
+  String? authenticating;
   List templates = [], jobs = [];
   Set<String> saved = {};
   bool savedOnly = false;
@@ -575,9 +579,12 @@ class _OnlinePage extends State<OnlinePage> {
     super.dispose();
   }
 
-  Future<void> guard(Future<void> Function() fn) async {
+  Future<void> guard(Future<void> Function() fn, {String? authAction}) async {
     if (busy || !mounted) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      authenticating = authAction;
+    });
     try {
       await fn();
     } catch (e) {
@@ -592,7 +599,12 @@ class _OnlinePage extends State<OnlinePage> {
         jobs = [];
         connected = false;
       }
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          authenticating = null;
+        });
+      }
     }
   }
 
@@ -618,25 +630,74 @@ class _OnlinePage extends State<OnlinePage> {
     }
   }
 
-  void login(String action) => guard(() async {
-    jobs = [];
-    connected = false;
-    await server.authenticate(
-      action,
-      url.text,
-      name.text.trim(),
-      password.text,
-      cancel: _disposed.future,
-    );
-    if (!mounted) return;
-    password.clear();
-    await refresh();
-  });
+  void login(String action) {
+    if (busy) return;
+    FocusScope.of(context).unfocus();
+    guard(() async {
+      jobs = [];
+      connected = false;
+      await server.authenticate(
+        action,
+        url.text,
+        name.text.trim(),
+        password.text,
+        cancel: _disposed.future,
+      );
+      if (!mounted) return;
+      password.clear();
+      setState(() => authenticating = null);
+      await refresh();
+    }, authAction: action);
+  }
+
   Future<void> signOut(String action) async {
     await server.endSession(action, cancel: _disposed.future);
     jobs = [];
     templates = [];
     connected = false;
+  }
+
+  Widget accountStatus(BuildContext context) {
+    final duration = studioMotion(context)
+        ? const Duration(milliseconds: 260)
+        : Duration.zero;
+    return AnimatedSize(
+      duration: duration,
+      alignment: Alignment.topCenter,
+      curve: Curves.easeOutCubic,
+      child: AnimatedSwitcher(
+        duration: duration,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          children: [
+            ?current,
+            for (final outgoing in previous)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(child: ExcludeSemantics(child: outgoing)),
+              ),
+          ],
+        ),
+        child: server._accountDeletionPending
+            ? const SizedBox(width: double.infinity, key: ValueKey('deletion'))
+            : server.token.isEmpty
+            ? CommunitySignIn(
+                key: const ValueKey('sign-in'),
+                url: url,
+                name: name,
+                password: password,
+                busy: busy,
+                authenticating: authenticating,
+                onSubmit: login,
+              )
+            : CommunityConnection(
+                key: const ValueKey('signed-in'),
+                host: server.host,
+              ),
+      ),
+    );
   }
 
   @override
@@ -654,9 +715,21 @@ class _OnlinePage extends State<OnlinePage> {
     body: AbsorbPointer(
       absorbing: busy,
       child: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.symmetric(
+          vertical: 16,
+          horizontal: max(
+            StudioGrid(MediaQuery.sizeOf(context).width).inset,
+            (MediaQuery.sizeOf(context).width - 760) / 2,
+          ),
+        ),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
-          if (busy) const LinearProgressIndicator(),
+          if (busy && authenticating == null)
+            if (studioMotion(context))
+              const LinearProgressIndicator(semanticsLabel: 'Connecting')
+            else
+              Semantics(liveRegion: true, child: const Text('Connecting…')),
+          accountStatus(context),
           if (server._accountDeletionPending) ...[
             const Text(
               'Account deletion is awaiting confirmation. Retry to check the same request.',
@@ -665,47 +738,7 @@ class _OnlinePage extends State<OnlinePage> {
               onPressed: busy ? null : () => guard(() => signOut('account')),
               child: const Text('Confirm pending deletion'),
             ),
-          ] else if (server.token.isEmpty) ...[
-            const Text('Optional self-hosted tools', style: StudioType.heading),
-            const SizedBox(height: 10),
-            const Text(
-              'Use a server you trust for shared templates, AI effects and Instagram scheduling. Editing stays on your device.',
-            ),
-            TextField(
-              controller: url,
-              decoration: const InputDecoration(
-                labelText: 'Server URL',
-                hintText: 'https://studio.example.org',
-              ),
-            ),
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(
-                labelText: 'Username · lowercase letters, digits, _',
-              ),
-            ),
-            TextField(
-              controller: password,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Password · 12 characters minimum',
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                FilledButton(
-                  onPressed: busy ? null : () => login('login'),
-                  child: const Text('Sign in'),
-                ),
-                TextButton(
-                  onPressed: busy ? null : () => login('register'),
-                  child: const Text('Create account'),
-                ),
-              ],
-            ),
-          ] else ...[
-            Text(server.host),
+          ] else if (server.token.isNotEmpty) ...[
             ListTile(
               title: Text(
                 connected ? 'Disconnect Instagram' : 'Connect Instagram',
@@ -794,13 +827,10 @@ class _OnlinePage extends State<OnlinePage> {
           ))
             ListTile(
               title: Text(item['design']['name']),
-              trailing: IconButton(
+              trailing: FavoriteHeart(
+                key: ValueKey(item['id']),
                 onPressed: () => toggle(item['id']),
-                icon: Icon(
-                  saved.contains(item['id'])
-                      ? Icons.favorite
-                      : Icons.favorite_border,
-                ),
+                favorite: saved.contains(item['id']),
               ),
               onTap: () {
                 try {

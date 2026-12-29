@@ -18,7 +18,9 @@ class Handoff {
   static const _maxSlideStickers = 300, _maxPhotoStickers = 100;
   static const _shareFolder = 'rollfold-share-';
   static const _shareLifetime = Duration(days: 1);
-  static const _invalid = FormatException('Invalid or oversized Rollfold file');
+  static const _invalid = FormatException(
+    'Invalid or oversized Magic Fold file',
+  );
   static const _tooLarge = FormatException(
     'Editable copies must be under 512 MB. Remove photos and try again.',
   );

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="RollfoldSystemSplashTheme" parent="@style/RollfoldLaunchTheme">
+        <item name="android:windowSplashScreenBackground">#0B0B0B</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_seed</item>
+    </style>
+    <style name="LaunchTheme" parent="@style/RollfoldSystemSplashTheme" />
+</resources>

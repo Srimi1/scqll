@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:drift/drift.dart';
@@ -6,10 +7,15 @@ import 'scene.dart';
 
 class Drafts extends GeneratedDatabase {
   final Directory root;
+  final DateTime Function() _clock;
   final _deletions = <String, Future<void>>{};
-  Drafts(this.root) : super(NativeDatabase(File('${root.path}/studio.sqlite')));
+  final _undoTimers = <String, ({DateTime deadline, Timer timer})>{};
+  bool _closing = false;
+  Drafts(this.root, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now,
+      super(NativeDatabase(File('${root.path}/studio.sqlite')));
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
   @override
   Iterable<TableInfo> get allTables => const [];
   @override
@@ -22,13 +28,19 @@ class Drafts extends GeneratedDatabase {
       await _createRecoveryTables();
     },
     onUpgrade: (m, from, to) async {
-      if (from < 2) await _createRecoveryTables();
+      if (from < 2) {
+        await _createRecoveryTables();
+      } else if (from < 3) {
+        await customStatement(
+          'ALTER TABLE pending_deletions ADD COLUMN undo_until INTEGER NOT NULL DEFAULT 0',
+        );
+      }
     },
   );
 
   Future<void> _createRecoveryTables() async {
     await customStatement(
-      'CREATE TABLE pending_deletions (id TEXT PRIMARY KEY)',
+      'CREATE TABLE pending_deletions (id TEXT PRIMARY KEY, undo_until INTEGER NOT NULL DEFAULT 0)',
     );
     await customStatement('''
       CREATE TABLE pending_pick (
@@ -91,6 +103,11 @@ class Drafts extends GeneratedDatabase {
   }
 
   Future<void> checkPickDestination(String id) async {
+    if (await isDeletionQueued(id)) {
+      throw StateError(
+        'Undo this draft’s deletion from Manage drafts before finishing the selection.',
+      );
+    }
     final changed = await customSelect(
       '''
       SELECT draft_id FROM pending_pick
@@ -200,18 +217,18 @@ class Drafts extends GeneratedDatabase {
     final rows = await customSelect(
       'SELECT * FROM drafts WHERE id NOT IN (SELECT id FROM pending_deletions) ORDER BY modified DESC',
     ).get();
-    final projects = <Project>[];
-    for (final r in rows) {
-      for (final key in ['document', 'previous']) {
-        try {
-          projects.add(Project.fromJson(jsonDecode(r.read<String>(key))));
-          break;
-        } on Object {
-          continue;
-        }
+    return rows.map(_decodeDraft).nonNulls.toList();
+  }
+
+  Project? _decodeDraft(QueryRow row) {
+    for (final key in ['document', 'previous']) {
+      try {
+        return Project.fromJson(jsonDecode(row.read<String>(key)));
+      } on Object {
+        continue;
       }
     }
-    return projects;
+    return null;
   }
 
   Future<Set<String>> favorites() async => (await customSelect(
@@ -270,17 +287,106 @@ class Drafts extends GeneratedDatabase {
     }
   }
 
-  Future<void> remove(String id) {
+  /// Hide the draft immediately, but keep its document, media and picker state
+  /// until the persisted undo deadline. A null result means nothing was queued.
+  Future<DateTime?> queueDeletion(
+    String id, {
+    Duration undoWindow = const Duration(seconds: 10),
+  }) async {
+    folder(id);
+    final deadline = _clock().add(undoWindow);
+    final changed = await customUpdate(
+      'INSERT OR IGNORE INTO pending_deletions (id, undo_until) '
+      'SELECT id, ? FROM drafts WHERE id=?',
+      variables: [Variable(deadline.microsecondsSinceEpoch), Variable(id)],
+    );
+    if (changed == 0) return null;
+    _scheduleCleanup(id, deadline);
+    return deadline;
+  }
+
+  Future<bool> undoDeletion(String id) async {
+    final pending = _undoTimers[id]?.timer;
+    final changed = await customUpdate(
+      'DELETE FROM pending_deletions WHERE id=? AND undo_until>?',
+      variables: [Variable(id), Variable(_clock().microsecondsSinceEpoch)],
+    );
+    if (changed > 0 && identical(pending, _undoTimers[id]?.timer)) {
+      _undoTimers.remove(id)?.timer.cancel();
+    }
+    return changed > 0;
+  }
+
+  Future<List<({Project project, DateTime deadline})>>
+  undoableDeletions() async {
+    final rows = await customSelect(
+      'SELECT drafts.*, undo_until FROM pending_deletions JOIN drafts USING (id) '
+      'WHERE undo_until>? ORDER BY undo_until DESC',
+      variables: [Variable(_clock().microsecondsSinceEpoch)],
+    ).get();
+    return [
+      for (final row in rows)
+        if (_decodeDraft(row) case final project?)
+          (project: project, deadline: _deadline(row)),
+    ];
+  }
+
+  DateTime _deadline(QueryRow row) =>
+      DateTime.fromMicrosecondsSinceEpoch(row.read<int>('undo_until'));
+
+  void _scheduleCleanup(String id, DateTime deadline) {
+    final pending = _undoTimers[id];
+    if (_closing || pending?.deadline == deadline) return;
+    pending?.timer.cancel();
+    _undoTimers[id] = (
+      deadline: deadline,
+      timer: Timer(deadline.difference(_clock()), () async {
+        _undoTimers.remove(id);
+        if (_closing) return;
+        try {
+          await retryDeletions();
+        } catch (_) {
+          // Keep the durable queue intact for the next refresh or launch.
+        }
+      }),
+    );
+  }
+
+  Future<void> remove(String id) => _completeDeletion(id, onlyExpired: false);
+
+  Future<bool> isDeletionQueued(String id) async =>
+      await customSelect(
+        'SELECT id FROM pending_deletions WHERE id=?',
+        variables: [Variable(id)],
+      ).getSingleOrNull() !=
+      null;
+
+  Future<void> _completeDeletion(String id, {required bool onlyExpired}) {
     final dir = folder(id);
     return _deletions.putIfAbsent(id, () async {
       try {
-        await transaction(() async {
-          await customStatement(
-            'INSERT OR IGNORE INTO pending_deletions VALUES (?)',
-            [id],
-          );
+        final claimed = await transaction(() async {
+          if (onlyExpired) {
+            final changed = await customUpdate(
+              'UPDATE pending_deletions SET undo_until=0 WHERE id=? AND undo_until<=?',
+              variables: [
+                Variable(id),
+                Variable(_clock().microsecondsSinceEpoch),
+              ],
+            );
+            if (changed == 0) return false;
+          } else {
+            await customStatement(
+              'INSERT INTO pending_deletions (id, undo_until) VALUES (?, 0) '
+              'ON CONFLICT(id) DO UPDATE SET undo_until=0',
+              [id],
+            );
+          }
           await _forgetPick(id);
+          return true;
         });
+        if (!claimed) return;
+        _undoTimers.remove(id)?.timer.cancel();
         await removeDraftMedia(dir);
         await removeDraftMedia(pickerFolder(id));
         await transaction(() async {
@@ -301,15 +407,38 @@ class Drafts extends GeneratedDatabase {
 
   /// Retry interrupted deletions without preventing access to other drafts.
   Future<int> retryDeletions() async {
-    final rows = await customSelect('SELECT id FROM pending_deletions').get();
+    final rows = await customSelect(
+      'SELECT id, undo_until FROM pending_deletions',
+    ).get();
     var remaining = 0;
     for (final row in rows) {
+      if (_closing) break;
+      final id = row.read<String>('id');
+      final deadline = _deadline(row);
+      if (deadline.isAfter(_clock())) {
+        _scheduleCleanup(id, deadline);
+        continue;
+      }
       try {
-        await remove(row.read<String>('id'));
+        await _completeDeletion(id, onlyExpired: true);
       } catch (_) {
         remaining++;
       }
     }
     return remaining;
+  }
+
+  @override
+  Future<void> close() async {
+    _closing = true;
+    for (final pending in _undoTimers.values) {
+      pending.timer.cancel();
+    }
+    _undoTimers.clear();
+    await Future.wait([
+      for (final deletion in _deletions.values)
+        deletion.catchError((Object _) {}),
+    ]);
+    await super.close();
   }
 }

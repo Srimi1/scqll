@@ -817,10 +817,10 @@ def oauth(state: str, code: str, db: Session = DB):
     )
     if not saved.rowcount:
         raise HTTPException(
-            409, "Instagram connection has expired. Reconnect in Rollfold."
+            409, "Instagram connection has expired. Reconnect in Escape."
         )
     db.commit()
-    return "Connected. Return to Rollfold."
+    return "Connected. Return to Escape."
 
 
 @app.delete("/v1/instagram")

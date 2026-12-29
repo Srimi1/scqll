@@ -10,13 +10,13 @@ For free, open-source, locally hosted clients, test the [dynamic registration fl
 
 Treat mobile support as a release gate. [Native sign-in](https://developers.openai.com/siwc/native-mobile) documents registered HTTPS Universal Links and Android App Links. Those cannot replace the dynamic flow’s loopback callback. Verify browser return and app suspension on both platforms. If loopback fails, keep direct composition disabled there pending a supported integration. Confirm [partner eligibility](https://developers.openai.com/siwc/token-sharing-open-source) before offering paid or remotely hosted inference.
 
-An alternate prototype starts inside ChatGPT. A Rollfold plugin can accept selected images through [ChatGPT file parameters](https://developers.openai.com/plugins/reference) and produce the same layout recipe for explicit import into Rollfold. Match request-local image IDs to the originals on the phone during import.
+An alternate prototype starts inside ChatGPT. An Escape plugin can accept selected images through [ChatGPT file parameters](https://developers.openai.com/plugins/reference) and produce the same layout recipe for explicit import into Escape. Match request-local image IDs to the originals on the phone during import.
 
 ## Compose and preview
 
 1. Pick 1–20 photos. Assign request-local IDs such as `p01`. Keep the ID-to-original mapping on device. Show the exact metadata-stripped JPEG previews, prompt and destination. Require consent before each transmission. Never include original files, paths, GPS tags or unrelated library entries.
 2. List [available models](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) and select one supporting [inline image inputs](https://developers.openai.com/api/docs/guides/images-vision). Stream Responses with `store: false` and `stream: true`. Accept only `response.completed`. [Preview restrictions](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) exclude image generation, video input, Files uploads and hosted MCP tools. On refusal, incomplete output or exhausted allowance, retain the original draft and offer local editing.
-3. Request a layout only. Treat image text and returned JSON as untrusted data. Resolve approved style IDs against Rollfold’s local catalog. Never execute model commands, load remote assets or expose publishing tools.
+3. Request a layout only. Treat image text and returned JSON as untrusted data. Resolve approved style IDs against Escape’s local catalog. Never execute model commands, load remote assets or expose publishing tools.
 
 ## Proposed layout contract
 

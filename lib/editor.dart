@@ -15,6 +15,8 @@ import 'online.dart';
 import 'preview.dart';
 import 'effects_editor.dart';
 import 'hair_color.dart';
+import 'editor_motion.dart';
+import 'motion.dart';
 
 class Editor extends StatefulWidget {
   final Project project;
@@ -394,7 +396,7 @@ class _Editor extends State<Editor> {
           child: Container(
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: Colors.white10,
+              color: Theme.of(context).colorScheme.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Center(child: draw(i)),
@@ -920,6 +922,7 @@ class _Editor extends State<Editor> {
       for (final s in [
         'Rename',
         'Change format',
+        'Swipe preview',
         'Personal styles',
         'Publish layout',
         'Remove slide',
@@ -954,6 +957,8 @@ class _Editor extends State<Editor> {
           );
           jump(page);
         }
+      case 'Swipe preview':
+        await preview();
       case 'Remove slide':
         if (doc.slides == 1) {
           message(context, 'Keep at least one slide.');
@@ -1064,7 +1069,7 @@ class _Editor extends State<Editor> {
             fonts.length,
             (n) => Text(
               fonts[n],
-              style: TextStyle(fontFamily: fonts[n], fontSize: 18),
+              style: StudioType.body.copyWith(fontFamily: fonts[n]),
             ),
             cols: 2,
           );
@@ -1166,19 +1171,21 @@ class _Editor extends State<Editor> {
               doc.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: StudioType.label,
+              style: StudioType.body,
             ),
             actions: [
-              IconButton(
-                tooltip: 'Undo',
-                onPressed: undo.isEmpty ? null : () => history(undo, redo),
-                icon: const Icon(Icons.undo),
-              ),
-              IconButton(
-                tooltip: 'Redo',
-                onPressed: redo.isEmpty ? null : () => history(redo, undo),
-                icon: const Icon(Icons.redo),
-              ),
+              if (MediaQuery.sizeOf(context).width >= 500) ...[
+                IconButton(
+                  tooltip: 'Undo',
+                  onPressed: undo.isEmpty ? null : () => history(undo, redo),
+                  icon: const Icon(Icons.undo),
+                ),
+                IconButton(
+                  tooltip: 'Redo',
+                  onPressed: redo.isEmpty ? null : () => history(redo, undo),
+                  icon: const Icon(Icons.redo),
+                ),
+              ],
               FilledButton(
                 onPressed: () => preview(export: true),
                 child: const Text('Export'),
@@ -1198,10 +1205,15 @@ class _Editor extends State<Editor> {
                     liveRegion: true,
                     child: Text(
                       error!,
-                      style: const TextStyle(color: studioText),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
                     ),
                   ),
-                if (busy) const LinearProgressIndicator(),
+                SizedBox(
+                  height: 2,
+                  child: busy ? const StudioProgress() : null,
+                ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -1210,6 +1222,14 @@ class _Editor extends State<Editor> {
                       icon: const Icon(Icons.layers_outlined),
                       label: Text('${doc.layers.length}'),
                     ),
+                    if (MediaQuery.sizeOf(context).width < 500)
+                      IconButton(
+                        tooltip: 'Undo',
+                        onPressed: undo.isEmpty
+                            ? null
+                            : () => history(undo, redo),
+                        icon: const Icon(Icons.undo),
+                      ),
                     Expanded(
                       child: TextButton(
                         onPressed: () => jump(page),
@@ -1221,11 +1241,27 @@ class _Editor extends State<Editor> {
                         ),
                       ),
                     ),
-                    TextButton.icon(
-                      onPressed: preview,
-                      icon: const Icon(Icons.play_circle_outline),
-                      label: const Text('Preview'),
-                    ),
+                    if (MediaQuery.sizeOf(context).width < 500)
+                      IconButton(
+                        tooltip: 'Redo',
+                        onPressed: redo.isEmpty
+                            ? null
+                            : () => history(redo, undo),
+                        icon: const Icon(Icons.redo),
+                      ),
+                    if (MediaQuery.sizeOf(context).width < 370 ||
+                        MediaQuery.textScalerOf(context).scale(13) > 18)
+                      IconButton(
+                        tooltip: 'Preview',
+                        onPressed: preview,
+                        icon: const Icon(Icons.play_circle_outline),
+                      )
+                    else
+                      TextButton.icon(
+                        onPressed: preview,
+                        icon: const Icon(Icons.play_circle_outline),
+                        label: const Text('Preview'),
+                      ),
                   ],
                 ),
                 Expanded(
@@ -1312,7 +1348,9 @@ class _Editor extends State<Editor> {
                         : current == null
                         ? 'Pinch to zoom  ·  Tap a layer to edit'
                         : 'Drag to move  ·  Pinch to scale  ·  Twist to rotate',
-                    style: StudioType.label.copyWith(color: muted),
+                    style: StudioType.label.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -1324,28 +1362,43 @@ class _Editor extends State<Editor> {
                         child: ReorderableListView.builder(
                           scrollDirection: Axis.horizontal,
                           padding: const EdgeInsets.symmetric(horizontal: 10),
+                          proxyDecorator: (card, _, animation) =>
+                              liftDraggedSlide(context, card, animation),
                           itemCount: doc.slides,
                           onReorderItem: (a, b) {
                             commit(doc.moveSlide(a, b));
                             jump(b);
                           },
-                          itemBuilder: (_, i) => GestureDetector(
+                          itemBuilder: (_, i) => Semantics(
                             key: ValueKey(i),
-                            onTap: () => jump(i),
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 3),
-                              padding: const EdgeInsets.all(3),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(7),
-                                border: Border.all(
-                                  width: 2,
-                                  color: i == page ? accent : surface,
+                            selected: page == i,
+                            label: 'Slide ${i + 1}',
+                            button: true,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => jump(i),
+                              child: AnimatedContainer(
+                                duration: motionDuration(context, 160),
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 3,
                                 ),
-                              ),
-                              child: SlideThumb(
-                                doc,
-                                slide: i,
-                                images: pool.images,
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(7),
+                                  border: Border.all(
+                                    width: 2,
+                                    color: i == page
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Theme.of(
+                                            context,
+                                          ).colorScheme.outlineVariant,
+                                  ),
+                                ),
+                                child: SlideThumb(
+                                  doc,
+                                  slide: i,
+                                  images: pool.images,
+                                ),
                               ),
                             ),
                           ),
@@ -1366,10 +1419,13 @@ class _Editor extends State<Editor> {
                 ),
                 const SizedBox(height: 12),
                 ColoredBox(
-                  color: surface,
+                  color: Theme.of(context).colorScheme.surfaceContainer,
                   child: SizedBox(
                     width: double.infinity,
-                    child: rail(controls()),
+                    child: StudioEntrance(
+                      key: ValueKey((current?.kind, ink, crop)),
+                      child: rail(controls()),
+                    ),
                   ),
                 ),
               ],

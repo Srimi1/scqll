@@ -3,7 +3,10 @@ import 'dart:ui' as ui;
 
 import 'package:flowframe/catalog.dart';
 import 'package:flowframe/drafts.dart';
+import 'package:flowframe/home_motion.dart';
+import 'package:flowframe/launch_motion.dart';
 import 'package:flowframe/main.dart';
+import 'package:flowframe/scene.dart';
 import 'package:flowframe/studio_hero_art.dart';
 import 'package:flutter/rendering.dart'
     show RenderRepaintBoundary, RenderSliverGrid;
@@ -18,6 +21,7 @@ Future<void> _showHome(
   Size size, {
   double textScale = 1,
   bool reduceMotion = false,
+  Drafts Function(Directory)? makeStore,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -30,7 +34,7 @@ Future<void> _showHome(
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
 
   final directory = Directory.systemTemp.createTempSync('flowframe-home-');
-  final db = Drafts(directory);
+  final db = makeStore?.call(directory) ?? Drafts(directory);
   addTearDown(() async {
     await db.close();
     directory.deleteSync(recursive: true);
@@ -41,6 +45,30 @@ Future<void> _showHome(
       child: const Studio(),
     ),
   );
+}
+
+class _FavoriteStore extends Drafts {
+  _FavoriteStore(super.root);
+
+  final saved = <String>{};
+
+  @override
+  Future<int> retryDeletions() async => 0;
+
+  @override
+  Future<List<Project>> list() async => [];
+
+  @override
+  Future<Set<String>> favorites() async => {...saved};
+
+  @override
+  Future<void> favorite(String id, bool value) async {
+    if (value) {
+      saved.add(id);
+    } else {
+      saved.remove(id);
+    }
+  }
 }
 
 void _expectColumns(WidgetTester tester, int columns) {
@@ -116,7 +144,7 @@ void main() {
       await _showHome(tester, Size(width, 900));
       await tester.pumpAndSettle();
       for (final label in [
-        'Rollfold',
+        'Escape',
         'Create from photos',
         'New carousel',
         'Panorama',
@@ -152,6 +180,7 @@ void main() {
     tester,
   ) async {
     await _showHome(tester, const Size(390, 844), reduceMotion: true);
+    expect(find.byKey(const ValueKey('launch-mark')), findsNothing);
     final action = find.text('New carousel');
     expect(MediaQuery.disableAnimationsOf(tester.element(action)), isTrue);
     // A fully transparent action can still receive taps during a fade.
@@ -160,6 +189,61 @@ void main() {
     await tester.tap(action);
     await tester.pumpAndSettle();
     expect(find.text('Start creating'), findsOneWidget);
+  });
+
+  testWidgets('launch mark hands off to the studio and account shortcut', (
+    tester,
+  ) async {
+    await _showHome(tester, const Size(390, 844));
+    final mark = find.byKey(const ValueKey('launch-mark'));
+    final primaryAction = find.text('Create from photos');
+    expect(mark, findsOneWidget);
+    expect(primaryAction.hitTestable(), findsNothing);
+    await tester.pump(const Duration(milliseconds: 580));
+    expect(mark, findsNothing);
+    expect(primaryAction.hitTestable(), findsOneWidget);
+    expect(find.text('Account').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('launch window exposes the center before the edges', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final boundary = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RepaintBoundary(
+          key: boundary,
+          child: const LaunchMotion(
+            child: ColoredBox(color: Color(0xff3278c2)),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 197));
+    final render = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(boundary),
+    );
+    final colors = await tester.runAsync(() async {
+      final image = await render.toImage();
+      try {
+        final data = (await image.toByteData())!;
+        int rgb(int x, int y) {
+          final offset = (y * image.width + x) * 4;
+          return data.getUint32(offset) >> 8;
+        }
+
+        return (center: rgb(195, 422), corner: rgb(8, 8));
+      } finally {
+        image.dispose();
+      }
+    });
+    expect(colors?.center, 0x3278c2);
+    expect(colors?.corner, 0x0b0b0b);
   });
 
   testWidgets('launch tolerates a zero-sized viewport before window metrics', (
@@ -193,4 +277,166 @@ void main() {
       expect(card(10), findsOneWidget);
     },
   );
+
+  testWidgets('search unrolls, filters templates and rolls closed on 320 px', (
+    tester,
+  ) async {
+    await _showHome(tester, const Size(320, 640));
+    await tester.pumpAndSettle();
+
+    final shell = find.byKey(const ValueKey('home-search-shell'));
+    final input = find.byKey(const ValueKey('home-search-input'));
+    final closedWidth = tester.getSize(shell).width;
+    await tester.tap(find.byTooltip('Search templates and drafts'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 95));
+    final expanding = tester.getSize(shell).width;
+    await tester.pumpAndSettle();
+    expect(expanding, greaterThan(closedWidth));
+    expect(expanding, lessThan(tester.getSize(shell).width));
+    await tester.enterText(input, 'film sunrise');
+    await tester.pumpAndSettle();
+    final homeScroll = find
+        .descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Film · Sunrise'),
+      110,
+      scrollable: homeScroll,
+    );
+    expect(find.text('Film · Sunrise'), findsOneWidget);
+    expect(find.text('Travel · Sunrise'), findsNothing);
+
+    await tester.ensureVisible(input);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close search'));
+    await tester.pumpAndSettle();
+    expect(input, findsNothing);
+    expect(tester.getSize(shell).width, closedWidth);
+    await tester.scrollUntilVisible(
+      find.text('Travel · Sunrise'),
+      110,
+      scrollable: homeScroll,
+    );
+    expect(find.text('Travel · Sunrise'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'category highlight moves its front edge before its trailing edge',
+    (tester) async {
+      var selected = 'Explore';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (_, update) => HomeCategoryStrip(
+                labels: const ['Explore', 'Saved', 'Travel'],
+                selected: selected,
+                onSelect: (item) => update(() => selected = item),
+              ),
+            ),
+          ),
+        ),
+      );
+      final highlight = find.byKey(const ValueKey('template-tab-highlight'));
+      final start = tester.getRect(highlight);
+      await tester.tap(find.text('Travel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 115));
+      final moving = tester.getRect(highlight);
+      await tester.pumpAndSettle();
+      final end = tester.getRect(highlight);
+      expect(moving.right, lessThan(end.right));
+      expect(moving.left, greaterThan(start.left));
+      final frontProgress =
+          (moving.right - start.right) / (end.right - start.right);
+      final backProgress = (moving.left - start.left) / (end.left - start.left);
+      expect(frontProgress, greaterThan(backProgress));
+    },
+  );
+
+  testWidgets('template artwork reveals inside its existing skeleton bounds', (
+    tester,
+  ) async {
+    var loading = true;
+    final artwork = GlobalKey();
+    final project = poster(preset(2), 2);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 120,
+              height: 150,
+              child: StatefulBuilder(
+                builder: (_, update) => GestureDetector(
+                  onTap: () => update(() => loading = false),
+                  child: TemplateArtwork(
+                    key: artwork,
+                    project: project,
+                    loading: loading,
+                    child: const ColoredBox(color: Colors.orange),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final skeleton = find.byKey(const ValueKey('template-artwork-skeleton'));
+    final before = tester.getRect(skeleton);
+    await tester.tap(find.byKey(artwork));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(tester.getRect(skeleton), before);
+    await tester.pumpAndSettle();
+    expect(skeleton, findsNothing);
+    expect(tester.getRect(find.byKey(artwork)), before);
+  });
+
+  testWidgets('unliking a saved template leaves time for its heart to drain', (
+    tester,
+  ) async {
+    await _showHome(
+      tester,
+      const Size(320, 900),
+      makeStore: _FavoriteStore.new,
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('template-favorite-0'));
+    final homeScroll = find
+        .descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(card, 110, scrollable: homeScroll);
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    final savedTab = find.text('Saved');
+    await tester.scrollUntilVisible(savedTab, -110, scrollable: homeScroll);
+    await tester.ensureVisible(savedTab);
+    await tester.pumpAndSettle();
+    await tester.tap(savedTab);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(card, 110, scrollable: homeScroll);
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Remove from favorites'), findsOneWidget);
+
+    await tester.tap(card);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card, findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

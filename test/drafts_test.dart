@@ -2,6 +2,7 @@ import 'package:flowframe/fold.dart';
 import 'package:flowframe/drafts.dart';
 import 'package:flowframe/scene.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'dart:io';
 
 class _UnavailableMedia extends Drafts {
@@ -13,6 +14,80 @@ class _UnavailableMedia extends Drafts {
 }
 
 void main() {
+  test(
+    'undo after restart retains the draft, media and pending photo selection',
+    () async {
+      final root = Directory.systemTemp.createTempSync();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var now = DateTime(2026, 12, 29, 13);
+      final first = Drafts(root, clock: () => now);
+      final project = Project.blank(1, '1:1').edit(name: 'Hills');
+      await first.save(project);
+      await first.recordPick(project.id, {'mode': 'replace'});
+      final folder = await first.folder(project.id).create();
+      final photo = await File(
+        '${folder.path}/original.photo',
+      ).writeAsString('original');
+
+      expect(
+        await first.queueDeletion(project.id),
+        now.add(const Duration(seconds: 10)),
+      );
+      expect(await first.list(), isEmpty);
+      expect(await first.retryDeletions(), 0);
+      expect(await photo.exists(), isTrue);
+      await expectLater(
+        first.checkPickDestination(project.id),
+        throwsStateError,
+      );
+      await first.close();
+
+      final reopened = Drafts(root, clock: () => now);
+      addTearDown(reopened.close);
+      expect(
+        (await reopened.undoableDeletions()).single.project.id,
+        project.id,
+      );
+      expect(await reopened.undoDeletion(project.id), isTrue);
+      expect((await reopened.list()).single.name, 'Hills');
+      expect(await photo.readAsString(), 'original');
+      expect(await reopened.pendingPick(), isNotNull);
+      await reopened.checkPickDestination(project.id);
+
+      await reopened.queueDeletion(project.id);
+      now = now.add(const Duration(seconds: 11));
+      expect(await reopened.undoDeletion(project.id), isFalse);
+      expect(await reopened.retryDeletions(), 0);
+      expect(await photo.exists(), isFalse);
+      expect(await reopened.pendingPick(), isNull);
+      expect(await reopened.contains(project.id), isFalse);
+    },
+  );
+
+  test('v2 interrupted deletions still retry after upgrading', () async {
+    final root = Directory.systemTemp.createTempSync();
+    addTearDown(() => root.deleteSync(recursive: true));
+    final dbFile = sqlite3.open('${root.path}/studio.sqlite');
+    dbFile.execute('''
+      CREATE TABLE drafts (id TEXT PRIMARY KEY, modified INTEGER, document TEXT, previous TEXT);
+      CREATE TABLE favorites (id TEXT PRIMARY KEY);
+      CREATE TABLE pending_deletions (id TEXT PRIMARY KEY);
+      CREATE TABLE pending_pick (
+        singleton INTEGER PRIMARY KEY, draft_id TEXT, destination TEXT,
+        original_document TEXT, files TEXT
+      );
+      INSERT INTO pending_deletions VALUES ('123');
+      PRAGMA user_version=2;
+    ''');
+    dbFile.close();
+    final media = await Directory('${root.path}/123').create();
+    final upgraded = Drafts(root);
+    addTearDown(upgraded.close);
+    expect(await upgraded.undoableDeletions(), isEmpty);
+    expect(await upgraded.retryDeletions(), 0);
+    expect(await media.exists(), isFalse);
+  });
+
   test(
     'deletion remains queued across restart until media is removed',
     () async {

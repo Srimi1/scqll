@@ -1,6 +1,6 @@
-# Rollfold editing guide
+# Escape editing guide
 
-[Back to Rollfold](../README.md)
+[Back to Escape](../README.md)
 
 ## Magic Fold
 
@@ -16,7 +16,7 @@ Choose **Create from photos** for 2–30 still photos or **Try Magic Fold** to o
 - Interrupted Android picker selections stay in private app storage until you finish or discard them. Unfinished import staging folders are cleaned on launch. Editable share copies use a temporary cache and expire after 24 hours.
 - **Similar photos** compares small pixel samples for review. No automatic deletion. **Group by moment** previews chronological groups separated by more than 90 minutes. It reads available JPEG capture timestamps locally, respects existing pairs and places undated groups last.
 
-Magic Fold saves optional metadata alongside ordinary version-1 layers. Old drafts open in the freeform editor. The Dart package, app identifiers, SDK location and credentials retain their original names for compatibility. The icon combines a folded strip and a coral sun. Regenerate launcher and splash artwork from `tool/icon.svg` on macOS with `sh tool/icons.sh`.
+Magic Fold saves optional metadata alongside ordinary version-1 layers. Old drafts open in the freeform editor. Escape uses the same Dart package, app identifiers, SDK location and credentials.
 
 ### Paper Studio and collections
 
@@ -60,15 +60,21 @@ Select a photo and tap **Effects**. Choose a look such as Night Flash and adjust
 
 The library uses a centered 12-column grid capped at 1,200 logical pixels. Section headings, artwork, buttons and cards share the same outer edges.
 
+Escape’s icon pairs two offset photo cards and a sunrise. The opening animation assembles the cards and reveals Home through the photo window. Regenerate launcher and iOS splash artwork from `tool/icon.svg` and `tool/launch_seed.svg` on macOS with `sh tool/icons.sh`.
+
 | Viewport | Side margin before width cap | Gutter | Template card span |
 | --- | ---: | ---: | ---: |
 | Below 600 px | 16 px | 12 px | 6 columns |
 | 600–1023 px | 24 px | 16 px | 4 columns |
 | 1024 px and up | 40 px | 20 px | 3 columns |
 
-The hero stacks on phones. Wider layouts give five columns to copy and seven to the artwork. The app chrome uses 13 px labels, 16 px body text, 22 px headings and a 44 px hero. The system text scale applies to each role. Coral marks actions, selection and focus. User artwork keeps its own colors.
+On phones, the headline, photo strip and primary action stack. Wider layouts give five columns to copy and seven to artwork. Shortcuts span three columns each, or six when labels need more room. The gallery uses two, three or four cards per row. Each span of *n* columns measures `(content width + gutter) × n / 12 − gutter`.
 
-The hero and gallery reveals finish in 530 ms and 330 ms. Scroll position adjusts the background and glass cards without changing the layout. The Flutter-drawn glass cards also respond to desktop pointers. Reduced motion skips reveals, scroll effects and 3D movement. The hero and gallery use [locally bundled color photography](../assets/studio/PROMPTS.md).
+Magic Fold, preview and export use the same grid. At 1,024 px and above, the canvas takes seven columns and controls take five. On smaller screens, controls scroll below the visible canvas. Use left and right arrow keys while the preview has focus to step through slides.
+
+The interface uses Manrope for 13 px labels and 16 px body text, and Space Grotesk for 24 px headings and the 56 px display title. System text scaling applies. Sunrise gold marks primary actions and selections. The light theme uses a darker gold for text and fine lines. Photos, templates and exports keep their own colors.
+
+Launch and the staggered title, supporting line and action finish together in 580 ms. Gallery cards rise into view in 380 ms. Scroll position changes the background. On desktop, Flutter draws the glass cards in perspective, eases them toward the pointer and flattens them into a strip as you scroll. Phones show a static deck. Reduced motion skips reveals, scroll effects and 3D movement. The hero and gallery use [locally bundled color photography](../assets/studio/PROMPTS.md).
 
 ## Testing and limits
 

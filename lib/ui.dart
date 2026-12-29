@@ -1,15 +1,23 @@
 import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
+import 'motion.dart';
 import 'scene.dart';
+import 'studio_activity.dart';
 import 'studio_theme.dart';
+import 'studio_layout.dart' show StudioRail;
 
 export 'studio_theme.dart';
 
-AnimationStyle? _motion(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null;
+AnimationStyle? _motion(BuildContext context) => studioMotion(context)
+    ? const AnimationStyle(
+        duration: Duration(milliseconds: 240),
+        reverseDuration: Duration(milliseconds: 180),
+      )
+    : AnimationStyle.noAnimation;
 
 void message(BuildContext context, String text) {
   if (!context.mounted) return;
+  if (StudioActivity.post(context, text)) return;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -30,9 +38,9 @@ Future<T?> sheet<T>(
   builder: (ctx) => SafeArea(
     child: SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
-        20,
+        16,
         0,
-        20,
+        16,
         24 + MediaQuery.viewInsetsOf(ctx).bottom,
       ),
       child: Column(
@@ -43,7 +51,7 @@ Future<T?> sheet<T>(
             header: true,
             child: Text(title, style: StudioType.heading),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           ...children,
         ],
       ),
@@ -132,40 +140,56 @@ Widget tool(
   String title,
   VoidCallback? tap, {
   bool active = false,
-}) => TextButton(
-  onPressed: tap,
-  style: ButtonStyle(
-    foregroundColor: WidgetStateProperty.resolveWith((states) {
-      if (states.contains(WidgetState.disabled)) return muted;
-      return active || states.contains(WidgetState.focused)
-          ? Colors.white
-          : studioText;
-    }),
-    backgroundColor: active && tap != null
-        ? const WidgetStatePropertyAll(Color(0x20ffffff))
-        : null,
-    shape: const WidgetStatePropertyAll(
-      RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(12)),
+}) => Builder(
+  builder: (context) {
+    final colors = Theme.of(context).colorScheme;
+    return TextButton(
+      onPressed: tap,
+      style: ButtonStyle(
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.onSurfaceVariant;
+          }
+          return active || states.contains(WidgetState.focused)
+              ? colors.primary
+              : colors.onSurface;
+        }),
+        backgroundColor: active && tap != null
+            ? WidgetStatePropertyAll(colors.secondaryContainer)
+            : null,
+        shape: const WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
+        ),
+        minimumSize: const WidgetStatePropertyAll(Size(64, 60)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        ),
       ),
-    ),
-    minimumSize: const WidgetStatePropertyAll(Size(64, 60)),
-    padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-    ),
-  ),
-  child: Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: 22),
-      const SizedBox(height: 5),
-      Text(title, style: StudioType.label),
-    ],
-  ),
+      child: Semantics(
+        selected: active,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 22),
+            const SizedBox(height: 5),
+            Text(title, style: StudioType.label),
+          ],
+        ),
+      ),
+    );
+  },
 );
-Widget rail(List<Widget> children) => SingleChildScrollView(
-  scrollDirection: Axis.horizontal,
-  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: children),
+Widget rail(List<Widget> children) => StudioRail(
+  child: Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      spacing: 4,
+      children: children,
+    ),
+  ),
 );
 
 class Art extends CustomPainter {
@@ -292,4 +316,19 @@ class SlideThumb extends StatelessWidget {
       painter: Art(doc, slide: slide, images: images, samples: samples),
     ),
   );
+}
+
+class StudioProgress extends StatelessWidget {
+  const StudioProgress({super.key});
+  @override
+  Widget build(BuildContext context) => studioMotion(context)
+      ? const LinearProgressIndicator()
+      : Semantics(
+          liveRegion: true,
+          label: 'Loading',
+          child: SizedBox(
+            height: 2,
+            child: ColoredBox(color: Theme.of(context).colorScheme.primary),
+          ),
+        );
 }

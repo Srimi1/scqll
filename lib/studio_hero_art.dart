@@ -23,11 +23,35 @@ class StudioHeroArt extends StatefulWidget {
   State<StudioHeroArt> createState() => _StudioHeroArtState();
 }
 
-class _StudioHeroArtState extends State<StudioHeroArt> {
+class _StudioHeroArtState extends State<StudioHeroArt>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _settle =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 160),
+      )..addListener(() {
+        _hover.value = Offset.lerp(
+          _from,
+          _target,
+          Curves.easeOutCubic.transform(_settle.value),
+        )!;
+      });
+  Offset _from = Offset.zero, _target = Offset.zero;
+
+  void _aim(Offset target) {
+    if (target == _target) return;
+    _target = target;
+    // Coalesce high-frequency pointer events without restarting each frame.
+    if (_settle.isAnimating && target != Offset.zero) return;
+    _from = _hover.value;
+    _settle.forward(from: 0);
+  }
+
   final _hover = ValueNotifier(Offset.zero);
 
   @override
   void dispose() {
+    _settle.dispose();
     _hover.dispose();
     super.dispose();
   }
@@ -41,7 +65,9 @@ class _StudioHeroArtState extends State<StudioHeroArt> {
       _ => false,
     };
     final active =
+        desktop &&
         widget.motion &&
+        !(MediaQuery.maybeAccessibleNavigationOf(context) ?? false) &&
         !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     final art = ExcludeSemantics(
       child: IgnorePointer(
@@ -50,25 +76,27 @@ class _StudioHeroArtState extends State<StudioHeroArt> {
             size: Size.infinite,
             painter: _Carousel(
               active ? widget.scrollProgress : null,
-              active && desktop ? _hover : null,
+              active ? _hover : null,
               widget.photograph,
             ),
           ),
         ),
       ),
     );
-    if (!active || !desktop) return art;
+    if (!active) return art;
     return MouseRegion(
       opaque: false,
       hitTestBehavior: HitTestBehavior.translucent,
-      onExit: (_) => _hover.value = Offset.zero,
+      onExit: (_) => _aim(Offset.zero),
       onHover: (event) {
         if (event.kind != ui.PointerDeviceKind.mouse) return;
         final size = context.size;
         if (size == null || size.isEmpty) return;
-        _hover.value = Offset(
-          2 * event.localPosition.dx / size.width - 1,
-          2 * event.localPosition.dy / size.height - 1,
+        _aim(
+          Offset(
+            2 * event.localPosition.dx / size.width - 1,
+            2 * event.localPosition.dy / size.height - 1,
+          ),
         );
       },
       child: art,
@@ -100,8 +128,11 @@ class _Carousel extends CustomPainter {
     final progress = scroll?.value.clamp(0.0, 1.0) ?? 0.0;
     // Compress the deck on narrow screens without stretching the frames.
     final spacing = (size.aspectRatio * 122 - 72).clamp(57.0, 182.0);
+    // The tilted leaves flatten into a single panorama as the user scrolls.
+    final fold = 1 - progress;
+    final stride = ui.lerpDouble(160, spacing, fold)!;
     final scale = math.min(
-      size.width / (spacing * 1.86 + 148),
+      size.width / (stride * (2 - .14 * fold) + 164),
       size.height / 232,
     );
     canvas.save();
@@ -111,8 +142,8 @@ class _Carousel extends CustomPainter {
     canvas.transform(
       (Matrix4.identity()
             ..setEntry(3, 2, -1 / 670)
-            ..rotateX(.045 + pointer.dy * .06 + progress * .075)
-            ..rotateY(-pointer.dx * .085))
+            ..rotateX(.045 * fold + pointer.dy * .08)
+            ..rotateY(-pointer.dx * .105))
           .storage,
     );
 
@@ -122,16 +153,30 @@ class _Carousel extends CustomPainter {
       canvas.transform(
         (Matrix4.identity()
               ..translateByDouble(
-                i * (spacing - 6 * progress),
-                front ? -4 - 4 * progress : 6 + 2 * progress,
-                front ? 0 : -46,
+                i * stride,
+                (front ? -4 : 6) * fold,
+                front ? 0 : -46 * fold,
                 1,
               )
-              ..rotateY(i * (.44 + progress * .06))
-              ..rotateZ(i * .065))
+              ..rotateY(i * .44 * fold)
+              ..rotateZ(i * .065 * fold))
             .storage,
       );
-      _glass(canvas, i, front, pointer.dx + progress * .65);
+      // Thin offset outlines describe the glass edges in perspective.
+      final light = pointer.dx * .8 + pointer.dy * .2;
+      for (var layer = 2; layer >= 1; layer--) {
+        final edge = Offset((i * 2 - light * 2) * layer, 3.0 * layer) * fold;
+        canvas.drawRRect(
+          _panel.shift(edge),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = .75
+            ..color = const Color(
+              0xff929292,
+            ).withValues(alpha: .52 * fold / layer),
+        );
+      }
+      _glass(canvas, i, front, light + progress * .65);
       canvas.restore();
     }
     canvas.restore();

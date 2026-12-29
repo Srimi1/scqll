@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="assets/studio/rollfold.png" width="88" alt="Rollfold folded strip and sun">
-  <h1>Rollfold</h1>
+  <img src="assets/studio/rollfold.png" width="88" alt="Escape app icon showing offset photo cards framing a sunrise">
+  <h1>Escape</h1>
   <p><strong>One story. Any length.</strong></p>
   <p>Turn trips, weekends and photo dumps into seamless carousels, scrapbooks and vertical reels.</p>
   <p>
-    <a href="https://github.com/Srimi1/scqll/releases/latest"><img src="https://img.shields.io/github/v/release/Srimi1/scqll?label=release&amp;color=ff6045" alt="Latest release"></a>
+    <a href="https://github.com/Srimi1/scqll/releases/latest"><img src="https://img.shields.io/github/v/release/Srimi1/scqll?label=release&amp;color=1b2545" alt="Latest release"></a>
     <a href="https://github.com/Srimi1/scqll/actions/workflows/ci.yml"><img src="https://github.com/Srimi1/scqll/actions/workflows/ci.yml/badge.svg?branch=main" alt="Build checks"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-282828" alt="AGPL 3.0 license"></a>
   </p>
@@ -24,7 +24,7 @@
 
 Editing and export work offline with no account, watermark or subscription. Originals stay in the project. Sharing an editable copy includes those originals and any embedded metadata.
 
-## Get Rollfold
+## Get Escape
 
 | Platform | Requirement | Installation |
 | --- | --- | --- |
@@ -78,4 +78,4 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md), the [code of conduct](CODE_OF_CON
 
 ## License
 
-Rollfold application and server code use [AGPL-3.0-only](LICENSE). Fonts, models and native dependencies carry their own [notices](NOTICE.md).
+Escape application and server code use [AGPL-3.0-only](LICENSE). Fonts, models and native dependencies carry their own [notices](NOTICE.md).

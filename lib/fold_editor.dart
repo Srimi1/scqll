@@ -14,6 +14,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'drafts.dart';
 import 'editor.dart';
+import 'editor_motion.dart';
+import 'motion.dart' show motionDuration, StudioEntrance;
+import 'escape_mark.dart';
 import 'export.dart';
 import 'fold.dart';
 import 'media.dart';
@@ -430,7 +433,7 @@ class _FoldEditor extends State<FoldEditor> {
                               ),
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: const Color(0x33ff6045),
+                                  color: accent.withValues(alpha: .2),
                                   border: Border.all(color: accent, width: 3),
                                 ),
                               ),
@@ -476,38 +479,56 @@ class _FoldEditor extends State<FoldEditor> {
           (p) => !p.fit && ((p.w / p.h / aspects[p.path]!) - 1).abs() > .02,
         )
         .toList();
-    final id = await sheet<String>(context, 'Swipe check', [
-      Text('${doc.slides} slides · ${issues.length} cropped photos'),
-      const Text(
-        'Swipe across the guides to inspect each cut. Tap a crop below to protect a detail.',
-      ),
-      const SizedBox(height: 12),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: CustomPaint(
-          size: Size(180 * 1080 / doc.height * doc.slides, 180),
-          painter: Art(doc, images: pool.images, guide: true),
+    final action = await sheet<({String? photo, bool preview})>(
+      context,
+      'Swipe check',
+      [
+        Text('${doc.slides} slides · ${issues.length} cropped photos'),
+        const Text(
+          'Swipe across the guides to inspect each cut. Tap a crop below to protect a detail.',
         ),
-      ),
-      for (final p in issues)
-        ListTile(
-          leading: RawImage(
-            image: pool.images[p.path],
-            width: 48,
-            height: 48,
-            fit: BoxFit.contain,
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: CustomPaint(
+            size: Size(180 * 1080 / doc.height * doc.slides, 180),
+            painter: Art(doc, images: pool.images, guide: true),
           ),
-          title: Text(
-            'Slide ${p.home(doc.slides) + 1} · Photo ${rules.order.indexOf(p.path) + 1}',
-          ),
-          subtitle: Text(
-            rules.focus.containsKey(p.path) ? 'Focus protected' : 'Review crop',
-          ),
-          trailing: const Icon(Icons.crop_free),
-          onTap: () => Navigator.pop(context, p.path),
         ),
-    ]);
-    if (id != null && mounted) {
+        OutlinedButton.icon(
+          icon: const Icon(Icons.view_carousel_outlined),
+          label: const Text('Preview slides'),
+          onPressed: () => Navigator.pop(context, (photo: null, preview: true)),
+        ),
+        for (final p in issues)
+          ListTile(
+            leading: RawImage(
+              image: pool.images[p.path],
+              width: 48,
+              height: 48,
+              fit: BoxFit.contain,
+            ),
+            title: Text(
+              'Slide ${p.home(doc.slides) + 1} · Photo ${rules.order.indexOf(p.path) + 1}',
+            ),
+            subtitle: Text(
+              rules.focus.containsKey(p.path)
+                  ? 'Focus protected'
+                  : 'Review crop',
+            ),
+            trailing: const Icon(Icons.crop_free),
+            onTap: () =>
+                Navigator.pop(context, (photo: p.path, preview: false)),
+          ),
+      ],
+    );
+    if (action == null || !mounted) return;
+    if (action.preview) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => Preview(doc, pool)),
+      );
+    } else if (action.photo case final id?) {
       setState(() {
         pairStart = null;
         selected = id;
@@ -599,16 +620,20 @@ class _FoldEditor extends State<FoldEditor> {
           button: true,
           selected: id == selected,
           label: 'Photo ${i + 1}',
-          child: GestureDetector(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
             onTap: () => choose(id),
-            child: Container(
+            child: AnimatedContainer(
+              duration: motionDuration(context, 160),
               width: 58,
               padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
                   width: 2,
-                  color: selected == id ? accent : Colors.transparent,
+                  color: selected == id
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.transparent,
                 ),
               ),
               child: ClipRRect(
@@ -622,7 +647,7 @@ class _FoldEditor extends State<FoldEditor> {
                         alignment: Alignment.bottomRight,
                         child: ColoredBox(
                           color: Colors.black87,
-                          child: Icon(icon, size: 18),
+                          child: Icon(icon, size: 18, color: Colors.white),
                         ),
                       ),
                   ],
@@ -669,24 +694,41 @@ class _FoldEditor extends State<FoldEditor> {
 
   Future<void> more() async {
     setState(() => pairStart = null);
-    final action = await sheet<String>(context, 'Story tools', [
-      for (final entry in const [
-        ('Share editable copy', Icons.ios_share),
-        ('Alternate cut', Icons.copy),
-        ('Swipe reveal', Icons.compare),
-        ('Memory map', Icons.route_outlined),
-        ('Personal styles', Icons.palette_outlined),
-        ('Similar photos', Icons.filter_none),
-        ('Group by moment', Icons.history),
-        ('Rename', Icons.drive_file_rename_outline),
-      ])
-        ListTile(
-          leading: Icon(entry.$2),
-          title: Text(entry.$1),
-          onTap: () => Navigator.pop(context, entry.$1),
+    final result = await sheet<({String? action, String? photo})>(
+      context,
+      'Story tools',
+      [
+        MomentPhotoFan(
+          photos: [for (final id in rules.order) pool.images[id]],
+          selected: rules.order.indexOf(selected ?? ''),
+          onPhoto: (index) =>
+              Navigator.pop(context, (action: null, photo: rules.order[index])),
         ),
-    ]);
-    if (!mounted || action == null) return;
+        for (final entry in const [
+          ('Share editable copy', Icons.ios_share),
+          ('Alternate cut', Icons.copy),
+          ('Swipe reveal', Icons.compare),
+          ('Memory map', Icons.route_outlined),
+          ('Personal styles', Icons.palette_outlined),
+          ('Similar photos', Icons.filter_none),
+          ('Group by moment', Icons.history),
+          ('Rename', Icons.drive_file_rename_outline),
+        ])
+          ListTile(
+            leading: Icon(entry.$2),
+            title: Text(entry.$1),
+            onTap: () =>
+                Navigator.pop(context, (action: entry.$1, photo: null)),
+          ),
+      ],
+    );
+    if (!mounted || result == null) return;
+    if (result.photo case final photo?) {
+      choose(photo);
+      return;
+    }
+    final action = result.action;
+    if (action == null) return;
     switch (action) {
       case 'Share editable copy':
         await handoff();
@@ -981,7 +1023,13 @@ class _FoldEditor extends State<FoldEditor> {
                 ],
                 child: Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Text('${doc.ratio} ▾'),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(doc.ratio, style: StudioType.label),
+                      const Icon(Icons.expand_more, size: 18),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -1085,8 +1133,12 @@ class _FoldEditor extends State<FoldEditor> {
     child: Scaffold(
       appBar: AppBar(
         leading: BackButton(onPressed: leave),
-        title: const Text(
+        titleSpacing: 0,
+        title: Text(
           'Magic Fold',
+          style: MediaQuery.sizeOf(context).width < 430
+              ? StudioType.body
+              : StudioType.heading,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -1113,7 +1165,10 @@ class _FoldEditor extends State<FoldEditor> {
                         },
                   icon: const Icon(Icons.redo),
                 ),
-                TextButton(
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
                   onPressed: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -1122,6 +1177,7 @@ class _FoldEditor extends State<FoldEditor> {
                   ),
                   child: const Text('Export'),
                 ),
+                const SizedBox(width: 8),
               ],
       ),
       body: SafeArea(
@@ -1130,46 +1186,49 @@ class _FoldEditor extends State<FoldEditor> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Image.asset(
-                      'assets/studio/rollfold.png',
-                      width: 96,
-                      height: 96,
+                    const CustomPaint(
+                      size: Size.square(96),
+                      painter: EscapeMarkPainter(progress: 1),
                     ),
-                    const SizedBox(width: 96, child: LinearProgressIndicator()),
+                    const SizedBox(width: 96, child: StudioProgress()),
                   ],
                 ),
               )
             : error != null
             ? Center(child: Text(error!))
-            : LayoutBuilder(
-                builder: (ctx, box) => SingleChildScrollView(
-                  child: Column(
-                    children: [
-                      if (savingFailed)
-                        TextButton(
-                          onPressed: save,
-                          child: const Text('Save failed. Tap to retry.'),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          '${doc.name}  ·  ${rules.order.length} photos',
-                          style: StudioType.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+            : StudioWorkspace(
+                stage: Column(
+                  children: [
+                    if (savingFailed)
+                      TextButton(
+                        onPressed: save,
+                        child: const Text('Save failed. Tap to retry.'),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        '${doc.name}  ·  ${rules.order.length} photos',
+                        style: StudioType.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, box) => Center(
+                          child: canvas(
+                            math.min(
+                              box.maxHeight,
+                              box.maxWidth * .85 * doc.height / 1080,
+                            ),
+                          ),
                         ),
                       ),
-                      canvas(
-                        math.min(
-                          (box.maxHeight - 436).clamp(180.0, 560.0),
-                          box.maxWidth * .85 * doc.height / 1080,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      controls(),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                 ),
+                controls: StudioEntrance(child: controls()),
               ),
       ),
     ),

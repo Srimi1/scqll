@@ -1,6 +1,6 @@
 # Component notices
 
-- Rollfold code, icon and generated layouts are distributed under AGPL-3.0-only. The complete text is in LICENSE.
+- Escape code, icon and generated layouts are distributed under AGPL-3.0-only. The complete text is in LICENSE.
 - Each bundled Google Fonts family is accompanied by its own SIL Open Font License and copyright notice in assets/fonts. The app includes these in the License screen. The source catalog lives at https://github.com/google/fonts/tree/main/ofl. The checked-in font files are authoritative for builds.
 - The offline U²-Net small model is u2netp.onnx from https://github.com/danielgatis/rembg/releases/tag/v0.0.0. The research project is https://github.com/xuebinqin/U-2-Net. Credit Qin et al., U²-Net, Pattern Recognition 2020. See upstream notices for code and model terms.
 - FFmpegKit minimal GPL, FFmpeg and x264 are native dependencies of video export. Preserve upstream notices and corresponding source when distributing. See https://github.com/sk3llo/ffmpeg_kit_flutter and https://ffmpeg.org/legal.html. Verify distribution obligations for the target platform before release.

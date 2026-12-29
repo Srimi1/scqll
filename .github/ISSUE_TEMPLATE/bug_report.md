@@ -16,7 +16,7 @@ Describe what you expected and what you saw.
 
 ## Environment
 
-- Rollfold version or commit
+- Escape version or commit
 - Device and OS version
 - Number of slides, aspect ratio and export format, if relevant
 

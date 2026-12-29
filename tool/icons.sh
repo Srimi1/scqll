@@ -8,6 +8,6 @@ launch=ios/Runner/Assets.xcassets/LaunchImage.imageset
 for scale in 1 2 3; do
   suffix="@${scale}x"
   if [ "$scale" = 1 ]; then suffix=""; fi
-  rsvg-convert -w "$((144 * scale))" tool/icon.svg -o "$launch/LaunchImage$suffix.png"
+  rsvg-convert -w "$((144 * scale))" tool/launch_seed.svg -o "$launch/LaunchImage$suffix.png"
 done
 rsvg-convert -w 192 tool/icon.svg -o assets/studio/rollfold.png

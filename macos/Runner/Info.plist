@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Escape</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -13,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>Escape</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -29,7 +31,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save exported slides and reels to Photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Choose photos for your Rollfold carousel.</string>
+	<string>Choose photos for your Escape carousel.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

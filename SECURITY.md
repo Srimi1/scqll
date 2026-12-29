@@ -8,7 +8,7 @@ Report vulnerabilities in the latest [published release](https://github.com/Srim
 
 [Open a private vulnerability report](https://github.com/Srimi1/scqll/security/advisories/new). Include the affected component, impact, minimum reproduction steps and any safe sample data. Keep security reports out of public issues and pull requests. Remove credentials, real photos and location metadata from examples.
 
-## Data handled by Rollfold
+## Data handled by Escape
 
 - The editor copies selected photos and clips into local project storage. Drafts include edits, derived media and text. Exports can be saved to Photos or shared using the system share sheet.
 - An editable `.rollfold` copy includes original files and any embedded metadata. Only share these files with trusted recipients. A rendered export is available for viewing.

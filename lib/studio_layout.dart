@@ -3,8 +3,13 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'escape_mark.dart' show appName;
+import 'motion.dart';
+import 'launch_motion.dart';
 import 'studio_hero_art.dart';
-import 'ui.dart';
+import 'studio_theme.dart';
+
+export 'motion.dart' show studioMotion;
 
 class StudioGrid {
   final double viewport;
@@ -20,15 +25,11 @@ class StudioGrid {
   double span(int columns) => (width + gutter) * columns / 12 - gutter;
 }
 
-bool studioMotion(BuildContext context) =>
-    !MediaQuery.disableAnimationsOf(context) &&
-    !MediaQuery.accessibleNavigationOf(context);
-
-class StudioHero extends StatefulWidget {
+class StudioHero extends StatelessWidget {
   final StudioGrid grid;
   final ValueNotifier<double> scrollProgress;
   final ui.Image? photograph;
-  final VoidCallback onCreate;
+  final VoidCallback? onCreate;
   const StudioHero({
     super.key,
     required this.grid,
@@ -38,95 +39,86 @@ class StudioHero extends StatefulWidget {
   });
 
   @override
-  State<StudioHero> createState() => _StudioHeroState();
-}
-
-class _StudioHeroState extends State<StudioHero>
-    with SingleTickerProviderStateMixin {
-  late final _entrance = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 530),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!studioMotion(context)) {
-      _entrance.value = 1;
-    } else if (_entrance.isDismissed) {
-      _entrance.forward();
-    }
-  }
-
-  @override
-  void dispose() {
-    _entrance.dispose();
-    super.dispose();
-  }
-
-  Widget reveal(double start, double end, Widget child) => _revealMotion(
-    _entrance.drive(
-      CurveTween(curve: Interval(start, end, curve: Curves.easeOutCubic)),
-    ),
-    child,
-    .12,
-  );
-
-  @override
   Widget build(BuildContext context) {
-    final grid = widget.grid;
-    final copy = Column(
+    final timeline = LaunchStage.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    Widget reveal(double start, double end, Widget child) => _revealMotion(
+      timeline.drive(
+        CurveTween(curve: Interval(start, end, curve: Curves.easeOutCubic)),
+      ),
+      child,
+      .16,
+    );
+    final heading = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         reveal(
-          0,
-          .58,
+          .40,
+          .77,
           Semantics(
             header: true,
-            child: const Text('Rollfold', style: StudioType.display),
+            child: const FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(appName, style: StudioType.display),
+            ),
           ),
         ),
-        const SizedBox(height: 5),
+        const SizedBox(height: 4),
         reveal(
-          .16,
-          .72,
-          const Text('One story. Any length.', style: StudioType.body),
-        ),
-        const SizedBox(height: 20),
-        reveal(
-          .34,
-          1,
-          FilledButton.icon(
-            onPressed: widget.onCreate,
-            icon: const Icon(Icons.add_photo_alternate_outlined, size: 20),
-            label: const Text(
-              'Create from photos',
-              textAlign: TextAlign.center,
-            ),
+          .5,
+          .87,
+          Text(
+            'One story. Any length.',
+            style: StudioType.body.copyWith(color: scheme.onSurfaceVariant),
           ),
         ),
       ],
     );
-    final art = ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: SizedBox(
-        height: grid.compact ? (grid.width * .57).clamp(145, 245) : 266,
-        child: StudioHeroArt(
-          scrollProgress: widget.scrollProgress,
-          motion: studioMotion(context),
-          photograph: widget.photograph,
+    final action = reveal(
+      .60,
+      1,
+      FilledButton.icon(
+        onPressed: onCreate,
+        icon: Icon(
+          onCreate == null
+              ? Icons.hourglass_top
+              : Icons.add_photo_alternate_outlined,
+          size: 20,
         ),
+        label: const Text('Create from photos', textAlign: TextAlign.center),
+      ),
+    );
+    final art = SizedBox(
+      height: grid.compact
+          ? (grid.width * .54).clamp(144, 248)
+          : (grid.span(7) * .52).clamp(208, 348),
+      child: StudioHeroArt(
+        scrollProgress: scrollProgress,
+        motion: studioMotion(context),
+        photograph: photograph,
       ),
     );
     if (grid.compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [copy, const SizedBox(height: 24), art],
+        children: [
+          heading,
+          const SizedBox(height: 12),
+          art,
+          const SizedBox(height: 16),
+          action,
+        ],
       );
     }
     return Row(
       children: [
-        SizedBox(width: grid.span(5), child: copy),
+        SizedBox(
+          width: grid.span(5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [heading, const SizedBox(height: 24), action],
+          ),
+        ),
         SizedBox(width: grid.gutter),
         Expanded(child: art),
       ],
@@ -166,7 +158,7 @@ class _StudioCardRevealState extends State<StudioCardReveal>
     with SingleTickerProviderStateMixin {
   late final _reveal = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 330),
+    duration: const Duration(milliseconds: 380),
   );
   bool _checking = false;
 
@@ -180,6 +172,7 @@ class _StudioCardRevealState extends State<StudioCardReveal>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_reveal.isDismissed) _checkAfterLayout();
     if (!studioMotion(context)) {
       widget.controller.removeListener(_checkAfterLayout);
       _reveal.value = 1;
@@ -195,7 +188,10 @@ class _StudioCardRevealState extends State<StudioCardReveal>
         return;
       }
       final card = context.findRenderObject();
-      final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+      final viewport = Scrollable.maybeOf(
+        context,
+        axis: Axis.vertical,
+      )?.context.findRenderObject();
       if (card is! RenderBox ||
           viewport is! RenderBox ||
           !card.hasSize ||
@@ -222,12 +218,10 @@ class _StudioCardRevealState extends State<StudioCardReveal>
   @override
   Widget build(BuildContext context) => _revealMotion(
     _reveal.drive(
-      CurveTween(
-        curve: Interval(widget.column * .09, 1, curve: Curves.easeOutCubic),
-      ),
+      CurveTween(curve: Interval(widget.column * .12, 1, curve: studioSpring)),
     ),
     widget.child,
-    .026,
+    .045,
   );
 }
 
@@ -254,43 +248,157 @@ class _StudioCardState extends State<StudioCard> {
   @override
   Widget build(BuildContext context) {
     final motion = studioMotion(context);
-    final duration = motion ? const Duration(milliseconds: 130) : Duration.zero;
+    final duration = motionDuration(context, pressing ? 90 : 180);
+    final scheme = Theme.of(context).colorScheme;
     const shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(13)),
+      borderRadius: BorderRadius.all(Radius.circular(12)),
     );
     return AnimatedSlide(
       duration: duration,
-      curve: Curves.easeOut,
+      curve: studioSpring,
       offset: motion && hovering && !pressing
           ? const Offset(0, -.015)
           : Offset.zero,
       child: AnimatedScale(
         duration: duration,
-        curve: Curves.easeOut,
+        curve: studioSpring,
         scale: motion && pressing ? .985 : 1,
         child: Material(
-          color: studioRaised,
+          color: scheme.surface,
           shape: shape.copyWith(
-            side: BorderSide(color: focused ? accent : studioOutline),
+            side: BorderSide(
+              color: focused
+                  ? scheme.primary
+                  : hovering
+                  ? scheme.outline
+                  : scheme.outlineVariant,
+              width: focused ? 2 : 1,
+            ),
           ),
+          borderOnForeground: true,
           clipBehavior: Clip.antiAlias,
-          child: Ink(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0x16ffffff), Color(0x02ffffff)],
+          child: InkWell(
+            customBorder: shape,
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
+            onHover: (value) => setState(() => hovering = value),
+            onFocusChange: (value) => setState(() => focused = value),
+            onHighlightChanged: (value) => setState(() => pressing = value),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Keep the canvas visible while controls scroll, even in landscape or at
+/// large accessibility text sizes. Wide screens use adjacent 7/5 tracks.
+class StudioWorkspace extends StatelessWidget {
+  const StudioWorkspace({
+    super.key,
+    required this.stage,
+    required this.controls,
+  });
+  final Widget stage, controls;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final grid = StudioGrid(bounds.maxWidth);
+      final panel = SingleChildScrollView(primary: false, child: controls);
+      if (!grid.wide) {
+        return Column(
+          children: [
+            Expanded(child: stage),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: bounds.maxHeight * .60),
+              child: panel,
+            ),
+          ],
+        );
+      }
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: grid.inset,
+          vertical: grid.gutter,
+        ),
+        child: Row(
+          children: [
+            SizedBox(width: grid.span(7), child: stage),
+            SizedBox(width: grid.gutter),
+            Expanded(
+              child: Material(
+                color: Theme.of(context).colorScheme.surface,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: panel,
+                ),
               ),
             ),
-            child: InkWell(
-              customBorder: shape,
-              onTap: widget.onTap,
-              onLongPress: widget.onLongPress,
-              onHover: (value) => setState(() => hovering = value),
-              onFocusChange: (value) => setState(() => focused = value),
-              onHighlightChanged: (value) => setState(() => pressing = value),
-              child: widget.child,
-            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Fade only the clipped ends of horizontal tools, including after resizing.
+class StudioRail extends StatefulWidget {
+  const StudioRail({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<StudioRail> createState() => _StudioRailState();
+}
+
+class _StudioRailState extends State<StudioRail> {
+  bool before = false, after = false;
+
+  void _update(ScrollMetrics metrics) {
+    final start = metrics.extentBefore > 1;
+    final end = metrics.extentAfter > 1;
+    if (before == start && after == end) return;
+    setState(() {
+      before = start;
+      after = end;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final left = rtl ? after : before;
+    final right = rtl ? before : after;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (event) {
+        if (event.depth == 0) _update(event.metrics);
+        return false;
+      },
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (event) {
+          if (event.depth == 0) _update(event.metrics);
+          return false;
+        },
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) {
+            final fade = (24 / bounds.width).clamp(.0, .25);
+            return LinearGradient(
+              colors: [
+                left ? Colors.transparent : Colors.white,
+                Colors.white,
+                Colors.white,
+                right ? Colors.transparent : Colors.white,
+              ],
+              stops: [0, fade, 1 - fade, 1],
+            ).createShader(bounds);
+          },
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: widget.child,
           ),
         ),
       ),
