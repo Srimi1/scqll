@@ -118,6 +118,15 @@ jobs:
           '
       - if: matrix.platform == 'macos'
         run: flutter build macos --debug --no-pub
+      - name: Run the macOS app tests
+        if: matrix.platform == 'macos'
+        run: |
+          native_build="$PWD/build/macos"
+          xcodebuild -clonedSourcePackagesDirPath "$native_build/SourcePackages" \
+            -workspace macos/Runner.xcworkspace -configuration Debug -scheme Runner \
+            -derivedDataPath "$native_build" -destination "platform=macOS,arch=$(uname -m)" \
+            -parallel-testing-enabled NO "OBJROOT=$native_build/Build/Intermediates.noindex" \
+            "SYMROOT=$native_build/Build/Products" COMPILER_INDEX_STORE_ENABLE=NO test
       - name: Check bundled photo permissions
         env:
           PLATFORM: ${{ matrix.platform }}
