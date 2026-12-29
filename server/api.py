@@ -551,7 +551,7 @@ def save_asset(db, user, data: bytes | BinaryIO, mime, *, job_key=None):
                 .where(
                     Item.id == job_key,
                     Item.owner == owner,
-                    Item.kind == "effect",
+                    Item.kind.in_(("effect", "image_edit")),
                     Item.state == "running",
                 )
                 .values(state="done")
@@ -964,3 +964,67 @@ def request_effect(req: Effect, user: User = AUTH, db: Session = DB):
 def status(key: str, user: User = AUTH, db: Session = DB):
     job = owned(db, user, key, "effect")
     return {"state": job.state, "result": job.data.get("result")}
+
+
+class ImageEdit(BaseModel):
+    asset: str = Field(pattern=r"^[a-f0-9]{32}$")
+    mask: str = Field(pattern=r"^[a-f0-9]{32}$")
+    prompt: str = Field(min_length=1, max_length=500)
+    idempotency_key: str = Field(pattern=r"^[A-Za-z0-9_-]{16,80}$")
+
+
+def image_edit_limit(user):
+    owners = {owner.strip() for owner in env.get("IMAGE_EDIT_OWNERS", "").split(",")}
+    if user.account_id not in owners:
+        raise HTTPException(403, "Image editing is not enabled for this account")
+    try:
+        limit = int(env.get("IMAGE_EDIT_DAILY_LIMIT", "0"))
+    except ValueError:
+        limit = 0
+    if limit < 1:
+        raise HTTPException(503, "Image editing is disabled on this server")
+    return limit
+
+
+@app.get("/v1/image-edits")
+def image_edit_access(user: User = AUTH):
+    return {"daily_limit": image_edit_limit(user)}
+
+
+@app.post("/v1/image-edits")
+def request_image_edit(req: ImageEdit, user: User = AUTH, db: Session = DB):
+    user = lock_session(db, user)
+    limit = image_edit_limit(user)
+    body = req.model_dump(exclude={"idempotency_key"})
+    body["prompt"] = req.prompt.strip()
+    if not body["prompt"] or req.asset == req.mask:
+        raise HTTPException(422, "Choose a photo, mask and edit instruction")
+    request_key = f"caller:{req.idempotency_key}"
+    query = select(Item).filter_by(owner=user.account_id, kind="image_edit")
+    existing = db.scalar(query.filter_by(request_key=request_key))
+    if existing is not None:
+        if any(existing.data.get(field) != value for field, value in body.items()):
+            raise HTTPException(409, "This approval belongs to another image edit")
+        return {"id": existing.id, "state": existing.state}
+    now = int(time.time())
+    daily_count = db.scalar(
+        select(func.count()).select_from(Item).where(
+            Item.owner == user.account_id,
+            Item.kind == "image_edit",
+            Item.data["submitted"].as_integer() >= now - now % DAY,
+        )
+    )
+    if daily_count >= limit or db.scalar(query.where(Item.state.in_(ACTIVE_JOBS)).limit(1)):
+        raise HTTPException(429, "Wait for the current edit or the daily limit to reset")
+    for key, allowed in ((req.asset, ("image/jpeg", "image/png")), (req.mask, ("image/png",))):
+        media = owned(db, user, key, "asset")
+        if media.data["mime"] not in allowed or (media.size_bytes or 0) > 5_000_000:
+            raise HTTPException(422, "Upload a valid photo and PNG mask up to 5 MB each")
+        media.due = max(media.due, now + DAY)
+    return insert(db, user, "image_edit", "queued", {**body, "submitted": now}, now, request_key)
+
+
+@app.get("/v1/image-edits/{key}")
+def image_edit_status(key: str, user: User = AUTH, db: Session = DB):
+    job = owned(db, user, key, "image_edit")
+    return {"state": job.state, "result": job.data.get("result"), "error": job.data.get("error")}

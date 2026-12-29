@@ -504,3 +504,94 @@ def test_v010_sqlite_upgrade_keeps_users_and_rekeys_assets(tmp_path):
         assert db.get(Item, "media").owner == user.account_id
         assert db.get(Item, "post").data["generation"] == user.instagram_generation
         assert db.get(Item, "oauth") is None
+
+
+def test_image_edit_charges_only_once_per_approved_request(monkeypatch):
+    from io import BytesIO
+
+    from PIL import Image
+
+    with TestClient(app) as c:
+        owner = c.post(
+            "/v1/register",
+            json={"username": "image_editor", "password": "personal image edits fixture"},
+        ).json()
+        headers = {"Authorization": f"Bearer {owner['token']}"}
+        monkeypatch.setenv("IMAGE_EDIT_OWNERS", owner["account_id"])
+        monkeypatch.setenv("IMAGE_EDIT_DAILY_LIMIT", "1")
+
+        def upload(color):
+            content = BytesIO()
+            Image.new("RGB", (96, 120), color).save(content, "PNG")
+            return c.post(
+                "/v1/assets",
+                files={"file": ("input.png", content.getvalue(), "image/png")},
+                headers=headers,
+            ).json()["id"]
+
+        body = {
+            "asset": upload("red"),
+            "mask": upload("white"),
+            "prompt": "Replace the background with blue linen.",
+            "idempotency_key": "confirmed-image-edit-1",
+        }
+        first = c.post("/v1/image-edits", json=body, headers=headers)
+        assert first.status_code == 200
+        assert c.post("/v1/image-edits", json=body, headers=headers).json() == first.json()
+        assert (
+            c.post(
+                "/v1/image-edits", json={**body, "prompt": "Make it green"}, headers=headers
+            ).status_code == 409
+        )
+        assert (
+            c.post(
+                "/v1/image-edits",
+                json={**body, "idempotency_key": "confirmed-image-edit-2"},
+                headers=headers,
+            ).status_code == 429
+        )
+
+
+def test_worker_preserves_pixels_outside_the_edit_mask(monkeypatch):
+    import base64
+    from io import BytesIO
+
+    import httpx
+    from PIL import Image
+
+    from worker import edit_photo
+
+    def png(image):
+        buffer = BytesIO()
+        image.save(buffer, "PNG")
+        return buffer.getvalue()
+
+    calls = []
+
+    def generate(url, *, headers, json, timeout):
+        calls.append((url, headers, timeout))
+        assert json["model"] == "gpt-image-2.6-flare"
+        assert not json["store"]
+        assert json["n"] == 1
+        width, height = map(int, json["size"].split("x"))
+        mask_data = base64.b64decode(json["mask"]["image_url"].split(",", 1)[1])
+        with Image.open(BytesIO(mask_data)) as mask:
+            assert mask.getpixel((width // 4, height // 2))[3] == 255
+            assert mask.getpixel((3 * width // 4, height // 2))[3] == 0
+        output = png(Image.new("RGB", (width, height), (0, 100, 255)))
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"data": [{"b64_json": base64.b64encode(output).decode()}]},
+        )
+
+    monkeypatch.setattr("worker.httpx.post", generate)
+    source = Image.new("RGBA", (96, 120), (217, 83, 61, 140))
+    editable = Image.new("L", source.size)
+    editable.paste(255, (48, 0, 96, 120))
+    generated = edit_photo(png(source), png(editable), "Replace the right half", "fixture")
+    with Image.open(BytesIO(generated)) as result:
+        assert result.size == source.size
+        assert result.crop((0, 0, 48, 120)).tobytes() == source.crop((0, 0, 48, 120)).tobytes()
+        assert result.getpixel((72, 60)) == (0, 100, 255, 255)
+    assert len(calls) == 1

@@ -26,3 +26,5 @@ The full check enforces the Flutter lockfile, runs static analysis and Flutter t
 - Use sample media in screenshots. Keep private drafts, signing material and local configuration out of Git.
 
 Describe the user-visible outcome, test evidence and remaining limitations. Contributions are made under the [project license](LICENSE).
+
+For a GitHub release, follow the [release checklist](docs/releasing.md).

@@ -32,6 +32,10 @@ services:
       retries: 20
   worker:
     <<: *base
+    env_file:
+      - .env
+      - path: .env.image-worker
+        required: false
     depends_on: &worker_dependencies
       api: { condition: service_healthy }
       redis: { condition: service_started }

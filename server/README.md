@@ -45,3 +45,31 @@ Run `uv sync --locked --python 3.12` then `uv run --locked pytest -q`. Tests use
 2. Build and start the new containers. On startup the API adds immutable account IDs and updates existing ownership references in one database transaction. Compose starts workers once the /health endpoint passes. If running the components separately, use the same readiness gate.
 3. Users keep their logins and current session tokens. Incomplete OAuth connections must start again. Queued work is carried forward. Jobs that were running are marked failed, and publishing jobs are marked **verify** to avoid duplicate posts.
 4. If a rollback is needed, stop the new stack before restoring the v0.1.0 database backup and stack. The old worker expects username-based ownership.
+
+## OpenAI image edits
+
+Use the standard CPU worker. Create a dedicated OpenAI project and provide its
+project credential as `OPENAI_API_KEY` in the ignored `server/.env.image-worker`
+file. Compose passes this file only to the standard worker. It should be
+readable only by the account running Compose.
+
+Register a private Escape account for each device through Community. Each account
+supports one active session. Put the owner account UUIDs in the comma-separated
+`IMAGE_EDIT_OWNERS` value in `.env` and set `IMAGE_EDIT_DAILY_LIMIT` to a positive
+per-account count. The counter resets at midnight UTC and counts approvals, with
+one active job allowed per account. The default limit of zero keeps jobs disabled.
+Apply the service configuration through the existing Compose setup.
+
+On a Compose deployment, look up the owner UUIDs locally by username.
+
+```sh
+docker compose exec db psql -U studio -d studio -c 'SELECT name, account_id FROM users ORDER BY name;'
+```
+
+The private API accepts an owned source image, grayscale PNG edit mask,
+instruction and stable approval key. The worker stores inputs and results in
+the existing private media store. Media expires through the existing daily
+cleanup, with inputs retained while a job needs them. Image requests use a
+separately billed OpenAI API project. A repeated approval key recovers its
+existing job. The worker makes one provider request per job and leaves ambiguous
+results for review.

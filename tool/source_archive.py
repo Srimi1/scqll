@@ -10,7 +10,7 @@ from zipfile import ZipFile
 root = Path(__file__).resolve().parents[1]
 patterns = [
     ".gitignore", ".metadata", "README.md", "NOTICE.md", "LICENSE", "analysis_options.yaml",
-    "docs/guide.md", "docs/chatgpt-composer.md", ".github/*.md", ".github/ISSUE_TEMPLATE/*", ".github/workflows/*.yml", "docs/images/*.png", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
+    "docs/guide.md", "docs/chatgpt-composer.md", "docs/releasing.md", ".github/*.md", ".github/ISSUE_TEMPLATE/*", ".github/workflows/*.yml", "docs/images/*.png", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
     "macos/.gitignore", "macos/Flutter/*.xcconfig", "macos/Runner/*.swift", "macos/Runner/*.plist",
     "macos/Runner/*.entitlements", "macos/Runner/*.xib", "macos/Runner/Configs/*.xcconfig",
     "macos/Runner/Assets.xcassets/*.json", "macos/Runner/Assets.xcassets/*.png", "macos/RunnerTests/*.swift",
@@ -70,9 +70,14 @@ def tracked_sources(commit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD", help="Commit or tag to archive")
+    parser.add_argument("--prefix", default="Rollfold", help="Top-level archive directory")
     parser.add_argument("--output", type=Path, default=root / "build/Rollfold-source.zip")
     parser.add_argument("--require-secret-scan", action="store_true")
     args = parser.parse_args()
+    if not args.prefix or args.prefix in {".", ".."} or not all(
+        char.isascii() and (char.isalnum() or char in "-_.") for char in args.prefix
+    ):
+        raise SystemExit("Choose a simple top-level directory name.")
     commit = git("rev-parse", "--verify", "--end-of-options", f"{args.ref}^{{commit}}").decode().strip()
     sources = list(tracked_sources(commit))
     if not {"lib/main.dart", "pubspec.yaml", "LICENSE"}.issubset(sources):
@@ -85,12 +90,12 @@ def main():
     with TemporaryDirectory(prefix=".rollfold-archive-", dir=output.parent) as temp:
         archive = Path(temp) / "source.zip"
         subprocess.run(
-            ["git", "-C", str(root), "archive", "--format=zip", "--prefix=Rollfold/",
+            ["git", "-C", str(root), "archive", "--format=zip", f"--prefix={args.prefix}/",
              f"--output={archive}", commit, "--", *sources],
             check=True,
         )
         with ZipFile(archive) as z:
-            expected = {f"Rollfold/{path}" for path in sources}
+            expected = {f"{args.prefix}/{path}" for path in sources}
             actual = {member.filename for member in z.infolist() if not member.is_dir()}
             if actual != expected or z.testzip() is not None:
                 raise SystemExit("Source archive does not match its verified file list.")

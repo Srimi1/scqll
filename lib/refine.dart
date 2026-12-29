@@ -9,13 +9,21 @@ typedef Dab = ({Offset point, double radius, bool restore});
 class Refine extends StatefulWidget {
   final MediaPool pool;
   final Piece original, cut;
-  const Refine(this.pool, this.original, this.cut, {super.key});
+  final bool generative, restoreInitially;
+  const Refine(
+    this.pool,
+    this.original,
+    this.cut, {
+    super.key,
+    this.generative = false,
+    this.restoreInitially = true,
+  });
   @override
   State<Refine> createState() => _Refine();
 }
 
 class _Refine extends State<Refine> {
-  bool restore = true;
+  late bool restore = widget.restoreInitially;
   double radius = 18;
   final strokes = <List<Dab>>[];
   void dab(Offset point, Size size) {
@@ -33,7 +41,9 @@ class _Refine extends State<Refine> {
     final image = widget.pool.images[widget.original.path]!;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Refine cutout'),
+        title: Text(
+          widget.generative ? 'Mark area to replace' : 'Refine cutout',
+        ),
         actions: [
           IconButton(
             onPressed: strokes.isEmpty
@@ -80,9 +90,15 @@ class _Refine extends State<Refine> {
               ),
             ),
             SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: true, label: Text('Restore')),
-                ButtonSegment(value: false, label: Text('Erase')),
+              segments: [
+                ButtonSegment(
+                  value: true,
+                  label: Text(widget.generative ? 'Protect' : 'Restore'),
+                ),
+                ButtonSegment(
+                  value: false,
+                  label: Text(widget.generative ? 'Replace' : 'Erase'),
+                ),
               ],
               selected: {restore},
               onSelectionChanged: (v) => setState(() => restore = v.first),
@@ -100,20 +116,47 @@ class _Refine extends State<Refine> {
   }
 }
 
+Future<ui.Image> paintEditMatte(
+  ui.Image original,
+  ui.Image cut,
+  Iterable<Dab> strokes, {
+  bool brushOnly = false,
+}) async {
+  final recorder = ui.PictureRecorder();
+  _Matte(original, cut, strokes, brushOnly: brushOnly).paint(
+    Canvas(recorder),
+    Size(original.width.toDouble(), original.height.toDouble()),
+  );
+  final picture = recorder.endRecording();
+  try {
+    return await picture.toImage(original.width, original.height);
+  } finally {
+    picture.dispose();
+  }
+}
+
 class _Matte extends CustomPainter {
   final ui.Image original, cut;
   final Iterable<Dab> strokes;
-  _Matte(this.original, this.cut, this.strokes);
+  final bool brushOnly;
+  _Matte(this.original, this.cut, this.strokes, {this.brushOnly = false});
   @override
   void paint(Canvas c, Size size) {
     final dest = Offset.zero & size;
     c.saveLayer(dest, Paint());
-    void paint(ui.Image image) => c.drawImageRect(
-      image,
-      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-      dest,
-      Paint()..blendMode = BlendMode.src,
-    );
+    void paint(ui.Image image) {
+      if (brushOnly) {
+        c.drawRect(dest, Paint()..color = const Color(0xffffffff));
+        return;
+      }
+      c.drawImageRect(
+        image,
+        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        dest,
+        Paint()..blendMode = BlendMode.src,
+      );
+    }
+
     paint(cut);
     for (final dab in strokes) {
       final circle = Rect.fromCircle(
@@ -156,26 +199,16 @@ Future<Piece?> refine(BuildContext context, MediaPool pool, Piece p) async {
     try {
       final mask = await decode(pool.file(cut.path), 2160);
       try {
-        final recorder = ui.PictureRecorder();
-        _Matte(original, mask, strokes).paint(
-          Canvas(recorder),
-          Size(original.width.toDouble(), original.height.toDouble()),
-        );
-        final picture = recorder.endRecording();
+        final result = await paintEditMatte(original, mask, strokes);
+        final key = '${uniqueName()}.png';
         try {
-          final result = await picture.toImage(original.width, original.height);
-          final key = '${uniqueName()}.png';
-          try {
-            await writeImage(result, pool.file(key));
-            final updated = cut.set(path: key);
-            await pool.ensure(updated);
-            return updated;
-          } catch (_) {
-            await pool.removeAsset(key);
-            rethrow;
-          }
-        } finally {
-          picture.dispose();
+          await writeImage(result, pool.file(key));
+          final updated = cut.set(path: key);
+          await pool.ensure(updated);
+          return updated;
+        } catch (_) {
+          await pool.removeAsset(key);
+          rethrow;
         }
       } finally {
         mask.dispose();

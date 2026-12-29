@@ -28,6 +28,9 @@ import 'motion.dart';
 import 'studio_activity.dart';
 import 'studio_appearance.dart';
 import 'studio_layout.dart';
+import 'ai_composer.dart';
+import 'ai_layout.dart';
+import 'chatgpt.dart';
 
 final library = Provider<Drafts>((_) => throw StateError('Missing library'));
 void main() async {
@@ -417,6 +420,8 @@ class _Home extends ConsumerState<Home> {
         if (!mounted) return;
         if (media.pick.mode == MediaPickMode.fold) {
           await openPickedFold(media.pick, media.files);
+        } else if (media.pick.mode == MediaPickMode.compose) {
+          await openComposer(media);
         } else {
           await open(media.pick.project, null, null, media);
         }
@@ -435,11 +440,29 @@ class _Home extends ConsumerState<Home> {
     }
   }
 
+  Future<void> openComposer([RecoveredMedia? recovery]) async {
+    if (recovery == null &&
+        (recovered != null || checkingPicker || openingPicker)) {
+      message(context, 'Finish or discard the previous photo selection first.');
+      return;
+    }
+    final result = await Navigator.push<AiDraft>(
+      context,
+      MaterialPageRoute(builder: (_) => AiComposer(db, recovered: recovery)),
+    );
+    if (!mounted) return;
+    if (result != null) {
+      await open(result.project, null, null, null, result.idea);
+    }
+    if (mounted) await loadRecovered();
+  }
+
   Future<void> open(
     Project doc, [
     String? mode,
     List<XFile>? files,
     RecoveredMedia? recovery,
+    EditIdea? idea,
   ]) async {
     await Navigator.push(
       context,
@@ -451,7 +474,7 @@ class _Home extends ConsumerState<Home> {
                 files: files,
                 sample: mode == 'Sample' ? samplePhotos : null,
               )
-            : Editor(doc, db, mode: mode, recovered: recovery),
+            : Editor(doc, db, mode: mode, recovered: recovery, aiIdea: idea),
       ),
     );
     if (mounted) {
@@ -552,12 +575,20 @@ class _Home extends ConsumerState<Home> {
     }
   }
 
-  void _about() => showAboutDialog(
-    context: context,
-    applicationName: appName,
-    applicationVersion: '0.1.2',
-    applicationLegalese: 'AGPL-3.0-only · Offline by default',
-  );
+  Future<void> _about() async {
+    final manifest = await rootBundle.loadString('pubspec.yaml');
+    final version = RegExp(
+      r'^version:\s*(\S+)',
+      multiLine: true,
+    ).firstMatch(manifest)?.group(1);
+    if (!mounted) return;
+    showAboutDialog(
+      context: context,
+      applicationName: appName,
+      applicationVersion: version,
+      applicationLegalese: 'AGPL-3.0-only · Offline by default',
+    );
+  }
 
   Widget _more({required bool compact}) => PopupMenuButton<_HomeMenu>(
     tooltip: 'More studio actions',
@@ -684,6 +715,7 @@ class _Home extends ConsumerState<Home> {
       runSpacing: 8,
       children: [
         for (final (name, icon) in const [
+          if (aiModeEnabled) ('AI Mode', Icons.auto_awesome),
           ('New carousel', Icons.add),
           ('Panorama', Icons.panorama_outlined),
           ('Grid', Icons.grid_view),
@@ -699,7 +731,9 @@ class _Home extends ConsumerState<Home> {
                   horizontal: 4,
                 ),
               ),
-              onPressed: name == 'Try Magic Fold'
+              onPressed: name == 'AI Mode'
+                  ? openComposer
+                  : name == 'Try Magic Fold'
                   ? (samplePhotos == null
                         ? null
                         : () => open(

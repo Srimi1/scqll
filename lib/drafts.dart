@@ -171,9 +171,18 @@ class Drafts extends GeneratedDatabase {
       await for (final entry in root.list(followLinks: false)) {
         if (entry is! Directory) continue;
         final name = entry.path.split(Platform.pathSeparator).last;
-        if (name.startsWith('.fold-import-')) {
+        if (name.startsWith('.fold-import-') ||
+            name.startsWith('.ai-compose-')) {
           await _deletePickFiles(entry);
         } else if (RegExp(r'^[0-9]+$').hasMatch(name)) {
+          final marker = File('${entry.path}/.composer-pending');
+          if (await marker.exists()) {
+            if (!await contains(name)) {
+              await _deletePickFiles(entry);
+              continue;
+            }
+            await marker.delete();
+          }
           await for (final child in entry.list(followLinks: false)) {
             if (child is Directory &&
                 child.path
@@ -213,6 +222,30 @@ class Drafts extends GeneratedDatabase {
     'INSERT INTO drafts (id,modified,document) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET previous=document,document=excluded.document,modified=excluded.modified',
     [doc.id, DateTime.now().microsecondsSinceEpoch, jsonEncode(doc.toJson())],
   );
+
+  Future<void> saveComposition(Project doc, Directory stage) async {
+    final destination = folder(doc.id);
+    if (await destination.exists()) {
+      throw StateError('Draft already exists. Try again.');
+    }
+    await File(
+      '${stage.path}/.composer-pending',
+    ).writeAsString('', flush: true);
+    // The marker lets startup distinguish an interrupted move from a saved draft.
+    await stage.rename(destination.path);
+    try {
+      await save(doc);
+    } on Object {
+      await destination.rename(stage.path);
+      rethrow;
+    }
+    try {
+      await File('${destination.path}/.composer-pending').delete();
+    } on FileSystemException {
+      // Startup will retry marker cleanup after checking the saved draft.
+    }
+  }
+
   Future<List<Project>> list() async {
     final rows = await customSelect(
       'SELECT * FROM drafts WHERE id NOT IN (SELECT id FROM pending_deletions) ORDER BY modified DESC',

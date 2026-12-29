@@ -1,39 +1,45 @@
-# Optional ChatGPT composer
+# Escape AI Mode pilot
 
-**Proposal only.** Let users select photos, describe a mood and review an editable carousel. Keep manual editing, templates, drafts and export available offline without login. Offer a local grid if composition is unavailable.
+AI Mode is visible in debug builds on macOS, iOS and Android. Use macOS debug
+as the testbed and `--dart-define=ESCAPE_AI_PILOT=true` for signed phone pilots.
+Enable it in a release after testing the login and export flow on both physical
+phone platforms. Existing drafts, editing and exports can be used offline.
 
-## Sign-in and eligibility
+## Compose a carousel
 
-[Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart) distinguishes account identity from consent to use an eligible Plus or Pro plan. Neither grants access to chat history. Show the selected account, available model and usage implications before composing. Never switch to API billing, purchase credits or use a shared service key.
+1. Open **AI Mode** and choose **Continue with ChatGPT**. Grant plan usage from
+   an eligible account or workspace and return to Escape when the browser
+   finishes. The app stores the connection in platform secure storage.
+2. Pick up to 20 still photos and add optional design direction. The preview
+   tiles show the resized, metadata-stripped images sent to OpenAI when you
+   choose **Send to ChatGPT**. Escape keeps the originals in the draft.
+3. Swipe through the proposal and choose **Open editor**. Use **Ask AI** in
+   the project's menu to revise a compatible photo draft. Enable **Keep cover**
+   when you want to protect the first slide. Apply the preview as one undoable
+   change.
+4. Use **Export** for numbered 1080 × 1350 JPEGs. Save them to your photo
+   library and select them in sequence when creating the Instagram post.
 
-For free, open-source, locally hosted clients, test the [dynamic registration flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) first. Start an HTTP listener on `127.0.0.1` before opening the system browser. Keep the callback path fixed across sign-ins. Use PKCE, state, nonce and a stable per-installation host ID. Validate the ID token and granted `chatgpt.tokens.use.direct` scope. Store the issued client ID and rotating credentials per account in secure storage. Support disconnect and clear credentials.
+Composition uses [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source)
+over the public Responses API with a model from your account. Login uses the
+[documented local callback](https://developers.openai.com/siwc/token-sharing-open-source/sign-in).
+If the callback fails during browser handoff on a phone, leave the release
+flag off and verify a supported mobile flow with plan usage. Use **Manage
+usage** to inspect allowances or reconnect after revoked access. **Use local
+layout** creates a draft without sending photos to ChatGPT.
 
-Treat mobile support as a release gate. [Native sign-in](https://developers.openai.com/siwc/native-mobile) documents registered HTTPS Universal Links and Android App Links. Those cannot replace the dynamic flow’s loopback callback. Verify browser return and app suspension on both platforms. If loopback fails, keep direct composition disabled there pending a supported integration. Confirm [partner eligibility](https://developers.openai.com/siwc/token-sharing-open-source) before offering paid or remotely hosted inference.
+## Generate a photo edit
 
-An alternate prototype starts inside ChatGPT. An Escape plugin can accept selected images through [ChatGPT file parameters](https://developers.openai.com/plugins/reference) and produce the same layout recipe for explicit import into Escape. Match request-local image IDs to the originals on the phone during import.
+Configure [Escape's private image server](../server/README.md#openai-image-edits)
+and sign in from **Community** on each device once. In the editor, select a photo
+and choose **Generate edit**. Pick **Replace background** for subject cutout or
+**Brush a region** for a smaller change. Mark the area, review the preview, and
+approve the separately billed request. A model-suggested background edit is
+available in the project menu when the composition includes one.
 
-## Compose and preview
-
-1. Pick 1–20 photos. Assign request-local IDs such as `p01`. Keep the ID-to-original mapping on device. Show the exact metadata-stripped JPEG previews, prompt and destination. Require consent before each transmission. Never include original files, paths, GPS tags or unrelated library entries.
-2. List [available models](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) and select one supporting [inline image inputs](https://developers.openai.com/api/docs/guides/images-vision). Stream Responses with `store: false` and `stream: true`. Accept only `response.completed`. [Preview restrictions](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) exclude image generation, video input, Files uploads and hosted MCP tools. On refusal, incomplete output or exhausted allowance, retain the original draft and offer local editing.
-3. Request a layout only. Treat image text and returned JSON as untrusted data. Resolve approved style IDs against Escape’s local catalog. Never execute model commands, load remote assets or expose publishing tools.
-
-## Proposed layout contract
-
-```json
-{
-  "version": 1, "name": "Coast", "slides": 2, "ratio": "4:5",
-  "layers": [
-    {"kind":"image","asset":"p01","x":0,"y":0,"w":2160,"h":1350,"look":"golden"},
-    {"kind":"text","text":"Coast","font":"Manrope","x":70,"y":90,"w":600,"h":150}
-  ]
-}
-```
-
-Limit responses to 64 KiB, 1–20 slides and 1–100 layers in back-to-front order. Require known version, fields, asset IDs, ratios, fonts and looks. Cap names at 70 characters and text at 120. Use finite canvas coordinates and positive dimensions within the full canvas, with 1,080 units per slide. Allow layers to span seams.
-
-Resolve references into local `Piece` objects and render a swipe preview. On approval, copy retained originals into a new project folder and save through `Drafts`. Preserve the source project. Saving grants no publishing consent. Community submissions still require moderation.
-
-## Verification
-
-Test offline and denied access, malformed layouts, expired tokens, quota failures, cancellation and seven-photo ordering. On physical iPhone and Android devices, verify consent, callback recovery, seam alignment, editable text and crops, reopening offline and export. Use synthetic fixtures before any consented live test.
+The worker uses the [OpenAI Images API](https://developers.openai.com/api/reference/resources/images/methods/edit).
+It composites the generated region with the input photo and returns a new
+local layer asset. The saved original remains available for undo and reuse.
+Reopen **Generate edit** on the same photo to recover an approved request after
+leaving the progress screen. If OpenAI did not confirm a result, check API
+usage before approving another attempt.

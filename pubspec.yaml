@@ -1,6 +1,6 @@
 name: flowframe
 description: A local-first carousel studio for iPhone, Android and Mac.
-version: 0.1.2+3
+version: 0.2.0-beta.1+4
 publish_to: none
 environment:
   sdk: '>=3.11.0 <4.0.0'
@@ -22,6 +22,8 @@ dependencies:
   url_launcher: ^6.3.2
   flutter_secure_storage: ^10.0.0
   http: ^1.5.0
+  crypto: 3.0.8
+  jose: 0.3.8
   file_selector: ^1.1.0
 dev_dependencies:
   flutter_test:
@@ -30,6 +32,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - pubspec.yaml
     - assets/u2netp.onnx
     - assets/studio/rollfold.png
     - assets/studio/alpine-panorama.jpg

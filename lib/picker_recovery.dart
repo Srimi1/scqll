@@ -5,7 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'drafts.dart';
 import 'scene.dart';
 
-enum MediaPickMode { fold, add, span, fill, replace }
+enum MediaPickMode { fold, add, span, fill, replace, compose }
 
 /// Records enough of the destination to reconstruct it after Android restarts
 /// the activity. A template may not have a saved draft when its picker opens.
@@ -40,6 +40,10 @@ class MediaPick {
         MediaPickMode.fold => await picker.pickMultiImage(
           requestFullMetadata: false,
           limit: 30,
+        ),
+        MediaPickMode.compose => await picker.pickMultiImage(
+          requestFullMetadata: false,
+          limit: 20,
         ),
         MediaPickMode.span || MediaPickMode.replace => [
           ?await picker.pickMedia(requestFullMetadata: false),

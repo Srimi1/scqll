@@ -17,6 +17,7 @@ import 'ui.dart';
 import 'export.dart';
 
 typedef _Connection = ({String origin, String token});
+typedef ServerIdentity = ({String origin, String? account});
 
 class _ServerFailure extends StateError {
   final int status;
@@ -46,6 +47,8 @@ class Server {
 
   String get host => _connection.origin;
   String get token => _connection.token;
+  String? get accountId => _accountId;
+  ServerIdentity get identity => (origin: host, account: accountId);
 
   Future<void> init() async {
     final initializing = _initializing ??= _restore();
@@ -200,8 +203,14 @@ class Server {
     bool bytes = false,
     bool anonymous = false,
     Future<void>? cancel,
+    ServerIdentity? expectedServer,
   }) async {
     await init();
+    if (expectedServer != null && expectedServer != identity) {
+      throw StateError(
+        'The private image server connection changed. Reconnect the original account.',
+      );
+    }
     final current = _connection;
     if (_accountDeletionPending && !anonymous) {
       throw StateError('Confirm pending account deletion in Community.');
@@ -266,7 +275,11 @@ class Server {
             'file',
             file.path,
             contentType: http.MediaType.parse(
-              file.path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg',
+              file.path.endsWith('.mp4')
+                  ? 'video/mp4'
+                  : file.path.endsWith('.png')
+                  ? 'image/png'
+                  : 'image/jpeg',
             ),
           ),
         );
@@ -373,8 +386,16 @@ class Server {
     await request('templates', body: shareLayout(doc));
   }
 
-  Future<String> upload(File f, {Future<void>? cancel}) async =>
-      (await request('assets', file: f, cancel: cancel))['id'];
+  Future<String> upload(
+    File f, {
+    Future<void>? cancel,
+    ServerIdentity? expectedServer,
+  }) async => (await request(
+    'assets',
+    file: f,
+    cancel: cancel,
+    expectedServer: expectedServer,
+  ))['id'];
 }
 
 Future<Piece?> remoteEffect(

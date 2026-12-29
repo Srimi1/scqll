@@ -18,7 +18,14 @@ class Preview extends StatefulWidget {
   final Project doc;
   final MediaPool pool;
   final bool export;
-  const Preview(this.doc, this.pool, {super.key, this.export = false});
+  final String? applyLabel;
+  const Preview(
+    this.doc,
+    this.pool, {
+    super.key,
+    this.export = false,
+    this.applyLabel,
+  });
   @override
   State<Preview> createState() => _Preview();
 }
@@ -470,6 +477,13 @@ class _Preview extends State<Preview> {
         appBar: AppBar(
           title: Text(widget.export ? 'Export' : 'Swipe preview'),
           actions: [
+            if (widget.applyLabel case final label?)
+              TextButton(
+                onPressed: hasFiles && !busy
+                    ? () => Navigator.pop(context, true)
+                    : null,
+                child: Text(label),
+              ),
             if (scheduleCancellation case final request?)
               IconButton(
                 icon: const Icon(Icons.close),

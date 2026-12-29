@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0-beta.1](https://github.com/Srimi1/scqll/releases/tag/v0.2.0-beta.1) · 2026-12-29
+
+- AI Mode turns up to 20 selected photos into editable Instagram carousels. Preview a design, revise it with ChatGPT, or edit and export it offline.
+- Replace a background or brush a region via the optional private image server. Each OpenAI Images API request needs approval and uses separate API billing.
+- Android pilot. iOS and macOS can be built from source. Live account and physical-device verification remain prerequisites for the joint stable mobile release.
+
 ## [0.1.2](https://github.com/Srimi1/scqll/releases/tag/v0.1.2) · 2026-12-29
 
 - Rollfold is now Escape. The studio uses a monochrome interface, sunrise accents and a responsive gallery.

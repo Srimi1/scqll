@@ -1,6 +1,7 @@
 import 'personal_style.dart';
 import 'refine.dart';
 import 'dart:math' as math;
+import 'dart:io' show FileSystemException;
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'scene.dart';
@@ -17,18 +18,24 @@ import 'effects_editor.dart';
 import 'hair_color.dart';
 import 'editor_motion.dart';
 import 'motion.dart';
+import 'ai_composer.dart';
+import 'ai_layout.dart';
+import 'chatgpt.dart';
+import 'image_edit.dart';
 
 class Editor extends StatefulWidget {
   final Project project;
   final Drafts drafts;
   final String? mode;
   final RecoveredMedia? recovered;
+  final EditIdea? aiIdea;
   const Editor(
     this.project,
     this.drafts, {
     super.key,
     this.mode,
     this.recovered,
+    this.aiIdea,
   });
   @override
   State<Editor> createState() => _Editor();
@@ -36,6 +43,7 @@ class Editor extends StatefulWidget {
 
 class _Editor extends State<Editor> {
   late Project doc = widget.project;
+  late EditIdea? _aiIdea = widget.aiIdea;
   late final pool = MediaPool(widget.drafts.folder(doc.id));
   final undo = <Project>[], redo = <Project>[];
   int? selected;
@@ -409,7 +417,7 @@ class _Editor extends State<Editor> {
     final value = await prompt(context, 'Text', value: p?.text ?? '');
     if (value == null || !mounted) return;
     if (p != null) {
-      change(p.set(text: value));
+      change(p.set(text: value, group: isAiCaption(p) ? '' : p.group));
     } else {
       add(
         centered(
@@ -920,6 +928,8 @@ class _Editor extends State<Editor> {
   Future<void> more() async {
     final result = await sheet<String>(context, 'Project', [
       for (final s in [
+        if (_canRevise) 'Ask AI',
+        if (_aiIdea != null) 'Suggested background edit',
         'Rename',
         'Change format',
         'Swipe preview',
@@ -931,6 +941,26 @@ class _Editor extends State<Editor> {
     ]);
     if (!mounted) return;
     switch (result) {
+      case 'Ask AI':
+        await run(() async {
+          final next = await Navigator.push<AiDraft>(
+            context,
+            MaterialPageRoute(
+              builder: (_) =>
+                  AiComposer(widget.drafts, project: doc, pool: pool),
+            ),
+          );
+          if (next != null && mounted) {
+            _aiIdea = next.idea;
+            commit(next.project);
+          }
+        });
+      case 'Suggested background edit':
+        final idea = _aiIdea;
+        final index = doc.layers.indexWhere(
+          (p) => p.kind == 'image' && p.path == idea?.asset,
+        );
+        if (idea != null && index >= 0) await _editImage(index, idea: idea);
       case 'Rename':
         final s = await prompt(
           context,
@@ -988,6 +1018,57 @@ class _Editor extends State<Editor> {
         }
     }
   }
+
+  bool get _canRevise {
+    if (!aiModeEnabled ||
+        doc.ratio != '4:5' ||
+        doc.layers.any((p) => p.kind == 'video')) {
+      return false;
+    }
+    final count = doc.layers.where((p) => p.kind == 'image').length;
+    if (doc.layers.any((p) => p.locked)) {
+      if (doc.layers.any((p) => p.locked && p.home(doc.slides) != 0) ||
+          doc.layers.any(
+            (p) => p.bounds.left < 1080 && p.bounds.right > 1080,
+          )) {
+        return false;
+      }
+      final cover = doc.layers
+          .where((p) => p.kind == 'image' && p.home(doc.slides) == 0)
+          .length;
+      if (cover == 0 || cover > 3) return false;
+    }
+    return count > 0 && count <= 20;
+  }
+
+  Future<void> _editImage(int index, {EditIdea? idea}) => run(() async {
+    final source = doc.layers[index];
+    if (source.locked) throw StateError('Unlock this photo before editing it.');
+    final result = await generativeImageEdit(
+      context,
+      pool,
+      source,
+      direction: idea?.prompt,
+    );
+    if (result == null || !mounted) return;
+    final pieces = doc.layers.toList()..[index] = result;
+    final next = doc.edit(layers: pieces);
+    try {
+      await pending;
+      await widget.drafts.save(next);
+    } on Object {
+      await pool.discard(result);
+      rethrow;
+    }
+    if (!mounted) return;
+    if (_aiIdea?.asset == source.path) _aiIdea = null;
+    commit(next, select: index, saved: true);
+    try {
+      await pool.file('image-edit-pending.json').delete();
+    } on FileSystemException {
+      // The saved draft is usable even if the receipt requires manual cleanup.
+    }
+  });
 
   List<Widget> controls() {
     final p = current;
@@ -1077,6 +1158,12 @@ class _Editor extends State<Editor> {
         }),
       ],
       if (p.kind == 'image') ...[
+        if (aiModeEnabled)
+          tool(
+            Icons.auto_fix_high,
+            'Generate edit',
+            () => _editImage(selected!),
+          ),
         tool(Icons.crop, 'Crop', () => setState(() => crop = true)),
         tool(
           Icons.color_lens_outlined,
