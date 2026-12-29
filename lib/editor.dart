@@ -1,3 +1,4 @@
+import 'personal_style.dart';
 import 'refine.dart';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,8 @@ import 'export.dart';
 import 'fonts.dart';
 import 'online.dart';
 import 'preview.dart';
+import 'effects_editor.dart';
+import 'hair_color.dart';
 
 class Editor extends StatefulWidget {
   final Project project;
@@ -316,11 +319,81 @@ class _Editor extends State<Editor> {
             h: 230,
             text: value,
             font: 'SpaceGrotesk',
-            color: doc.bg == palette[0] ? palette[1] : palette[0],
+            color: Color(doc.bg).computeLuminance() < .18
+                ? palette[1]
+                : palette[0],
           ),
         ),
       );
     }
+  }
+
+  Future<void> photoEffects({int? index}) async {
+    final photos = [
+      for (var i = 0; i < doc.layers.length; i++)
+        if (doc.layers[i].kind == 'image' && !doc.layers[i].locked) i,
+    ];
+    if (photos.isEmpty) return;
+    if (index == null && photos.length > 1) {
+      final choice = await choose(
+        'Choose a photo',
+        photos.length,
+        (i) => Semantics(
+          label: 'Photo ${i + 1}',
+          child: RawImage(
+            image: pool.images[doc.layers[photos[i]].path],
+            fit: BoxFit.cover,
+          ),
+        ),
+      );
+      if (!mounted || choice == null) return;
+      index = photos[choice];
+    }
+    final target = index ?? photos.first;
+    final photo = doc.layers[target];
+    final image = pool.images[photo.path];
+    if (image == null) {
+      message(context, 'Photo is still loading.');
+      return;
+    }
+    final edit = await Navigator.push<EffectEdit>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EffectsEditor(
+          photo: photo,
+          image: image,
+          subject: pool.images[photo.photoStyle.paper.subject],
+          multiplePhotos: photos.length > 1,
+        ),
+      ),
+    );
+    if (!mounted || edit == null) return;
+    commit(
+      doc.edit(
+        layers: [
+          for (var i = 0; i < doc.layers.length; i++)
+            if (i == target)
+              edit.photo
+            else if (edit.allPhotos &&
+                doc.layers[i].kind == 'image' &&
+                !doc.layers[i].locked)
+              doc.layers[i].set(
+                photoStyle: edit.photo.photoStyle.copyWith(
+                  paper: edit.copyPaper
+                      ? edit.photo.photoStyle.paper.onPhoto(
+                          doc.layers[i].photoStyle.paper,
+                        )
+                      : doc.layers[i].photoStyle.paper,
+                ),
+                exposure: edit.photo.exposure,
+                filter: edit.photo.filter,
+              )
+            else
+              doc.layers[i],
+        ],
+      ),
+      select: target,
+    );
   }
 
   Future<void> designs(bool frames) async {
@@ -747,6 +820,7 @@ class _Editor extends State<Editor> {
       for (final s in [
         'Rename',
         'Change format',
+        'Personal styles',
         'Publish layout',
         'Remove slide',
       ])
@@ -793,6 +867,9 @@ class _Editor extends State<Editor> {
           commit(doc.removeSlide(page));
           jump(page);
         }
+      case 'Personal styles':
+        final next = await styleSheet(context, widget.drafts, doc);
+        if (next != null && mounted) commit(next);
       case 'Publish layout':
         if (await confirm(
           context,
@@ -842,6 +919,8 @@ class _Editor extends State<Editor> {
           'Media',
           () => pick(fill: doc.layers.any((l) => l.kind == 'slot')),
         ),
+        if (doc.layers.any((l) => l.kind == 'image' && !l.locked))
+          tool(Icons.auto_fix_high, 'Effects', () => photoEffects()),
         tool(Icons.grid_view, 'Grid', grids),
         tool(Icons.title, 'Text', text),
         tool(Icons.auto_awesome, 'Stickers', () => designs(false)),
@@ -863,6 +942,12 @@ class _Editor extends State<Editor> {
         () => setState(() => selected = null),
         active: true,
       ),
+      if (p.kind == 'image')
+        tool(
+          Icons.auto_fix_high,
+          'Effects',
+          () => photoEffects(index: selected),
+        ),
       if (['image', 'video', 'slot'].contains(p.kind))
         tool(
           Icons.photo_library_outlined,
@@ -888,21 +973,14 @@ class _Editor extends State<Editor> {
       ],
       if (p.kind == 'image') ...[
         tool(Icons.crop, 'Crop', () => setState(() => crop = true)),
-        tool(Icons.filter_vintage_outlined, 'Filters', () async {
-          final n = await choose(
-            'Photo filters',
-            25,
-            (i) => SlideThumb(
-              Project.blank(1, '1:1').edit(
-                layers: [
-                  p.set(x: 0, y: 0, w: 1080, h: 1080, angle: 0, filter: i),
-                ],
-              ),
-              images: pool.images,
-            ),
-          );
-          if (n != null) change(p.set(filter: n));
-        }),
+        tool(
+          Icons.color_lens_outlined,
+          'Hair Color',
+          () => run(() async {
+            final tinted = await colorHair(context, pool, p);
+            if (mounted && tinted != null) change(tinted);
+          }),
+        ),
         tool(
           Icons.content_cut,
           'Cutout',
@@ -913,7 +991,7 @@ class _Editor extends State<Editor> {
         ),
         tool(
           Icons.auto_awesome,
-          'AI',
+          'Online AI',
           () => run(() async {
             final result = await remoteEffect(context, pool, p);
             if (result != null && mounted) change(result);
@@ -982,7 +1060,7 @@ class _Editor extends State<Editor> {
               doc.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15),
+              style: StudioType.label,
             ),
             actions: [
               IconButton(
@@ -1010,7 +1088,13 @@ class _Editor extends State<Editor> {
             child: Column(
               children: [
                 if (error != null)
-                  Text(error!, style: const TextStyle(color: Colors.orange)),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      error!,
+                      style: const TextStyle(color: studioText),
+                    ),
+                  ),
                 if (busy) const LinearProgressIndicator(),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1112,14 +1196,18 @@ class _Editor extends State<Editor> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 16,
+                  ),
                   child: Text(
                     ink
                         ? 'Draw on the canvas'
                         : current == null
                         ? 'Pinch to zoom  ·  Tap a layer to edit'
                         : 'Drag to move  ·  Pinch to scale  ·  Twist to rotate',
-                    style: const TextStyle(fontSize: 12, color: muted),
+                    style: StudioType.label.copyWith(color: muted),
+                    textAlign: TextAlign.center,
                   ),
                 ),
                 Row(

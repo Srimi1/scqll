@@ -9,6 +9,7 @@ import 'package:ffmpeg_kit_flutter_new_min_gpl/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
 import 'package:image_picker/image_picker.dart';
 import 'scene.dart';
+import 'photo_effects.dart';
 
 Future<void> transcode(List<String> args) async {
   final session = await FFmpegKit.executeWithArguments([
@@ -61,6 +62,10 @@ class MediaPool {
 
   File still(Piece p) => file(p.kind == 'video' ? '${p.path}.jpg' : p.path);
   Future<void> ensure(Piece p) async {
+    final subject = p.photoStyle.paper.subject;
+    if (subject.isNotEmpty && !images.containsKey(subject)) {
+      await ensure(p.set(path: subject, photoStyle: const PhotoStyle()));
+    }
     if (p.path.isEmpty || images.containsKey(p.path)) return;
     final image = await decode(still(p), 720);
     if (closed) {
@@ -107,6 +112,7 @@ class MediaPool {
       radius: video ? 0 : slot.radius,
       filter: 0,
       exposure: 0,
+      photoStyle: const PhotoStyle(),
       zoom: 1,
       dx: 0,
       dy: 0,
@@ -140,12 +146,18 @@ class MediaPool {
         final size = (math.max(p.w, p.h * ratio) * p.zoom * width / 1080)
             .ceil()
             .clamp(1, 8192);
+        final subject = p.photoStyle.paper.subject;
+        if (subject.isNotEmpty) {
+          needed[subject] = math.max(size, needed[subject] ?? 0);
+        }
         if ((needed[p.path] ?? 0) >= size) continue;
         needed[p.path] = size;
       }
       for (final asset in needed.entries) {
         high[asset.key] = await decode(
-          still(doc.layers.firstWhere((p) => p.path == asset.key)),
+          visible.contains(asset.key)
+              ? still(doc.layers.firstWhere((p) => p.path == asset.key))
+              : file(asset.key),
           asset.value,
         );
       }
@@ -189,7 +201,12 @@ class MediaPool {
           await file(key).writeAsBytes(
             await compute(applyMask, (pixels, width, height, mask)),
           );
-          final updated = p.set(path: key);
+          final updated = p.set(
+            path: key,
+            photoStyle: p.photoStyle.copyWith(
+              paper: p.photoStyle.paper.edit({'subject': ''}),
+            ),
+          );
           await ensure(updated);
           return updated;
         } finally {

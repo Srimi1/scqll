@@ -1,4 +1,4 @@
-# FlowFrame optional services
+# Rollfold optional services
 
 The mobile editor works without this stack. Run it on a host with Docker Compose v2, public HTTPS ingress and a private S3-compatible bucket. PostgreSQL stores users and job records. Redis carries Celery task IDs. The API binds to localhost. The worker includes a single scheduler. Keep one worker instance when using bundled Beat.
 

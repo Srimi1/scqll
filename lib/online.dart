@@ -325,10 +325,7 @@ class _OnlinePage extends State<OnlinePage> {
         children: [
           if (busy) const LinearProgressIndicator(),
           if (server.token.isEmpty) ...[
-            const Text(
-              'Optional self-hosted tools',
-              style: TextStyle(fontSize: 24),
-            ),
+            const Text('Optional self-hosted tools', style: StudioType.heading),
             const SizedBox(height: 10),
             const Text(
               'Use a server you trust for shared templates, AI effects and Instagram scheduling. Editing stays on your device.',

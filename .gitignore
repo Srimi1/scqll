@@ -56,3 +56,29 @@ __pycache__/
 *.log
 *.jks
 *.keystore
+
+# Local credentials, signing files and developer state
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.p8
+*.mobileprovision
+*.sqlite*
+*.rollfold
+*.idsig
+key.properties
+**/.kotlin/
+**/DerivedData/
+**/xcuserdata/
+*.ipa
+*.apk
+*.aab
+*.app/
+._*
+.codex/
+.Codex-flow/
+
+# Local competitor notes
+/docs/scrl-research.md

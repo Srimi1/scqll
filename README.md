@@ -1,58 +1,81 @@
-# FlowFrame
+<div align="center">
+  <img src="assets/studio/rollfold.png" width="88" alt="Rollfold folded strip and sun">
+  <h1>Rollfold</h1>
+  <p><strong>One story. Any length.</strong></p>
+  <p>Turn trips, weekends and photo dumps into seamless carousels, scrapbooks and vertical reels.</p>
+  <p>
+    <a href="https://github.com/Srimi1/scqll/releases/latest"><img src="https://img.shields.io/github/v/release/Srimi1/scqll?label=release&amp;color=ff6045" alt="Latest release"></a>
+    <a href="https://github.com/Srimi1/scqll/actions/workflows/ci.yml"><img src="https://github.com/Srimi1/scqll/actions/workflows/ci.yml/badge.svg?branch=main" alt="Build checks"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-282828" alt="AGPL 3.0 license"></a>
+  </p>
+  <p><a href="https://github.com/Srimi1/scqll/releases/latest"><strong>Download</strong></a> · <a href="https://github.com/Srimi1/scqll/releases/download/v0.1.0/Rollfold-demo.mp4">Watch 10-second demo</a> · <a href="docs/guide.md">Editing guide</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+</div>
 
-A local-first carousel editor for iPhone and Android. FlowFrame uses a single horizontal canvas. Photos, lettering, artwork and clips can cross boundaries between up to 20 slides. No purchase, watermark, login or server is required to edit or export.
+| Magic Fold | Paper Studio | Effects | Collections |
+|:---:|:---:|:---:|:---:|
+| ![Five-slide sample with the cover locked](docs/images/Magic-Fold-Paper.png) | ![Torn kraft paper with washi tape](docs/images/Paper-Studio.png) | ![Grain and dust with separate intensity controls](docs/images/Effects.png) | ![Scrapbook collection preview](docs/images/Collections.png) |
+
+## Try it in a minute
+
+1. Open **Try Magic Fold** for a 12-photo sample, or choose 2–30 of your own pictures.
+2. Pin the cover, pair two photos and tap **Protect focus**. Change the slide count and watch the layout adjust.
+3. Select **Paper Studio → Kraft → Torn**. Add washi tape in **Stickers** and layer grain and dust in **Effects**.
+4. Use **Swipe check** to review the cuts. Export ordered slides or a vertical reel.
+
+Editing and export work offline with no account, watermark or subscription. Originals stay in the project. Sharing an editable copy includes those originals and any embedded metadata.
+
+## Get Rollfold
+
+| Platform | Requirement | Installation |
+| --- | --- | --- |
+| Android | Android 8.0+ · ARM64 | Download the signed APK and SHA-256 checksums from [Releases](https://github.com/Srimi1/scqll/releases/latest). |
+| iPhone | iOS 16+ | Build with Flutter and Xcode. A physical iPhone requires your Apple development team. |
+| Mac | macOS 14+ | Build locally with Flutter and Xcode. |
+
+## What you can make
+
+- **Adaptive carousels** — resize a story across up to 20 slides. Decorations follow individual photos or stay pinned to a slide.
+- **Scrapbook prints** — combine nine paper textures, six frames and 14 sticker types. Set the tear direction, backing, shadow and lettering.
+- **Layered portraits** — isolate a subject on device, add an outline, offset the foreground or blur the background.
+- **Trips and recaps** — preview eight collections. Group dated photos by month, fill missing dates manually and save a personal style.
+- **Finished posts** — export 1080 or 2160 pixel wide JPEGs and PNGs, scrolling video or 1080 × 1920 reels. Exchange editable drafts as independent copies.
+
+See the [editing guide](docs/guide.md) for freeform video editing, draft handoff and limitations. Optional [self-hosting](server/README.md) adds shared layouts, server-side effects and publishing tools.
 
 ## Run the app
 
-Use Flutter 3.50.4 with Dart 3.14.4, JDK 17 and an Android SDK, or Xcode on macOS. The targets are Android API 26+ and iOS 16+. Native dependencies and build artifacts occupy several gigabytes. The first build requires network access. Keep the lockfiles.
+Use Flutter 3.50.4 with Dart 3.14.4. For Android, install the Android SDK and JDK 21. For Apple platforms, use Xcode on macOS.
 
 ```sh
-. ./tool/environment.sh
+git clone https://github.com/Srimi1/scqll.git
+cd scqll
 flutter pub get --enforce-lockfile
 flutter devices
 flutter run
-flutter build apk --debug --target-platform android-arm64 --split-per-abi
-python3 tool/check_apk.py build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
-flutter build ios --simulator --debug
 ```
 
-Keep the project build directories local. Moving an existing Android build to a symlinked directory caused a debug APK to omit the Dart kernel during testing. The APK check verifies the Flutter payload before installation. The command above targets ARM64 phones.
+<details>
+<summary>Platform build commands</summary>
 
-For a personal iPhone, open `ios/Runner.xcworkspace`, set a unique bundle ID and select your Apple development team. Use your own signing setup for distribution. The debug APK is for testing only. The simulator app cannot be installed on a physical phone.
+```sh
+# Android ARM64
+flutter build apk --release --target-platform android-arm64 --split-per-abi
 
-## Edit a carousel
+# Apple platforms, on macOS
+flutter build ios --simulator --debug
+flutter build macos --debug
+```
 
-1. Choose **New carousel**, **Panorama**, **Grid** or a template. Pick an aspect ratio and slide count. Template illustrations show example placement. Your media fills the slots.
-2. Use **Media** for multiple files. Tap a slot to fill it or tap **Fill all**. Pinch and rotate a layer, drag its lower-right handle or double-tap a photo to crop. Pinch empty space to zoom the canvas. Tap the percentage to recenter.
-3. Scroll the bottom toolbar for more tools. **Layers** selects, locks and groups objects. Long-press slide thumbnails to reorder. An object moves with the slide containing its center. Changing format preserves layer sizes and shifts the vertical center.
-4. Use **Cutout** on a photo. Restore or erase sections of the mask, then apply. The original stays in the project. Use undo to return to it.
-5. **Preview** and **Export** render real files. Swipe through the output, then save all or share. Select numbered files in order if a receiving app sorts them differently. JPEG and PNG support 1080 and 2160 pixel widths. Clips produce H.264 MP4 slides at 1080 px and 30 fps. Scrolling MP4 is silent and runs two seconds per slide.
-6. Edits are saved locally. Back saves a cover. Long-press a recent project to delete its draft and copied media. Uninstalling the app removes local projects. Exported photos saved to the system gallery remain there.
+To install your own Android release build, sign the APK with your own key. Use `flutter run` for local development. For iPhone signing, open `ios/Runner.xcworkspace`. The package name and app identifiers retain the original FlowFrame names for draft compatibility.
 
-## Architecture
+</details>
 
-- The Flutter shell uses Riverpod for the project library. Immutable project snapshots include layers in paint order and undo history is session-local. Drift stores each current document and its previous version in SQLite. Asset references are relative to app-managed project folders.
-- The shared painter uses a 1080-unit slide width, renders intersecting originals and crops padded tiles to exact dimensions. Preview thumbnails use smaller decodes. Full exports process slides sequentially.
-- FFmpegKit handles video trims, overlapping compositions, audio and MP4 output. The native Flutter video player handles playback. Rectangular video slots do not have photo-only masks or filters.
-- The catalog contains 100 editable variations in 10 themes, 50 grid arrangements, 30 font families, 200 shape/color sticker variants, 30 frame variants, 40 gradients and 25 filter selections including original. Source artwork is procedural. These counts include variants.
-- [Optional self-hosting](server/README.md) adds an account, curated layouts, server-side effects and Instagram scheduling. The app contacts a configured host only for online tools. Personal accounts and TikTok use the system share sheet.
+## Development
 
-## Testing and limits
+Install uv, Python 3.12 or 3.13, FFmpeg and ffprobe. Run `sh tool/check.sh` for Flutter analysis, app and media tests, Ruff and server tests. The service tests use local fixtures. No publishing account is required.
 
-Run `tool/check.sh` with Flutter and uv installed. Use `dart format lib test` and run the focused tests for each change. Submit tests with fixes. Keep fonts and artwork redistributable. Do not include media, credentials or build caches in changes.
-
-The automated suite covers tile seams, twenty portrait slides, template round trips, reordering, draft recovery, editing controls, moderation, private assets and duplicate worker claims. Before shipping, test the native picker, EXIF and HEIC orientation, limited-library permissions, saves, large 4K inputs, clip timing, cutout quality, actual account callbacks and device performance. A very large decoded source or several simultaneous video layers may exceed device memory. Draft autosave does not include uncommitted in-progress gestures. Real-device frame rate and platform-specific gallery ordering are unguaranteed.
-
-### Device checks
-
-In an Android 12 ARM64 emulator, a five-slide text draft survived reopening. Saving the carousel produced five 1080 × 1350 JPEGs. FFprobe measured 300 H.264 frames at 30 fps in the 10-second scrolling MP4. Android uses conservative FFmpeg and x264 CPU settings to avoid an illegal SVE instruction encountered during testing. Encoding may take longer. One input timeout occurred while opening Export during a concurrent build. It did not repeat on a fresh launch. Verify responsiveness on physical phones before distribution.
-
-The iPhone simulator smoke test covered launch. Signing, physical iPhones and live publishing were outside these checks.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md) and [security policy](SECURITY.md). See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
-Original application and server code are licensed under [AGPL-3.0-only](LICENSE). Include the corresponding source and build instructions when distributing builds or hosting modified versions. See [third-party notices](NOTICE.md). This independent project does not include SCRL code, brand assets or template files.
-
-## Source distribution
-
-Run `python3 tool/source_archive.py` from the project root to generate a source-only zip under build. The script uses an allowlist to exclude credentials, derived artifacts and private media. The video integration test runs through the host FFmpeg and FFprobe when both are on PATH. Flutter targets use FFmpegKit instead. The optional environment script points to a local SDK under ~/.flowframe-sdk when available. It does not modify shell startup files.
+Rollfold application and server code use [AGPL-3.0-only](LICENSE). Fonts, models and native dependencies carry their own [notices](NOTICE.md).

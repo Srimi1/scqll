@@ -1,3 +1,4 @@
+import 'package:flowframe/paper.dart';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,6 +98,35 @@ void main() {
         final rgb = result.stdout as List<int>;
         expect(rgb[0], greaterThan(230));
         expect(rgb[1], lessThan(25));
+        final decorated = doc.edit(
+          layers: [doc.layers.first],
+          canvasPaper: const Paper(
+            scraps: [Scrap('note', page: 19, color: 0xff00ff00, angle: 0)],
+          ),
+        );
+        final sticker = Exporter(
+          decorated,
+          MediaPool(dir),
+          execute: ffmpeg,
+          probe: (_) async => (duration: .5, audio: true),
+        );
+        await sticker.movie(19, out, const Rect.fromLTWH(20520, 0, 1080, 1350));
+        final frame = await Process.run('ffmpeg', [
+          '-v',
+          'error',
+          '-i',
+          out.path,
+          '-frames:v',
+          '1',
+          '-vf',
+          'crop=2:2:540:670',
+          '-f',
+          'rawvideo',
+          '-pix_fmt',
+          'rgb24',
+          '-',
+        ], stdoutEncoding: null);
+        expect((frame.stdout as List<int>)[1], greaterThan(220));
       } finally {
         await dir.delete(recursive: true);
       }

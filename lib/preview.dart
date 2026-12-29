@@ -21,7 +21,8 @@ class Preview extends StatefulWidget {
 class _Preview extends State<Preview> {
   int width = 1080, done = 0, index = 0;
   String format = 'jpg';
-  bool busy = false, scroll = false;
+  bool busy = false, scroll = false, reel = false, dissolve = false;
+  int seconds = 2;
   List<File> files = [];
   final pager = PageController(keepPage: false);
   bool shared = false;
@@ -77,11 +78,17 @@ class _Preview extends State<Preview> {
       index = 0;
       files = [];
     });
-    final results = await Exporter(widget.doc, widget.pool).run(width, format, (
-      n,
-    ) {
-      if (mounted) setState(() => done = n);
-    }, scroll: scroll);
+    final results = await Exporter(widget.doc, widget.pool).run(
+      width,
+      format,
+      (n) {
+        if (mounted) setState(() => done = n);
+      },
+      scroll: scroll,
+      reel: reel,
+      seconds: reel ? seconds : 2,
+      dissolve: dissolve,
+    );
     if (mounted) setState(() => files = results);
   });
   Future<void> save() => guard(() async {
@@ -103,7 +110,15 @@ class _Preview extends State<Preview> {
           title: Text(widget.export ? 'Export' : 'Swipe preview'),
           actions: [
             if (files.isNotEmpty)
-              Center(child: Text('${index + 1} / ${files.length}     ')),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Center(
+                  child: Text(
+                    '${index + 1} / ${files.length}',
+                    style: StudioType.label,
+                  ),
+                ),
+              ),
           ],
         ),
         body: SafeArea(
@@ -131,7 +146,9 @@ class _Preview extends State<Preview> {
                           itemCount: files.length,
                           itemBuilder: (_, i) => Center(
                             child: AspectRatio(
-                              aspectRatio: 1080 / widget.doc.height,
+                              aspectRatio: reel
+                                  ? 9 / 16
+                                  : 1080 / widget.doc.height,
                               child: files[i].path.endsWith('.mp4')
                                   ? ClipPlayer(files[i], active: i == index)
                                   : Image.file(files[i]),
@@ -139,7 +156,7 @@ class _Preview extends State<Preview> {
                           ),
                         ),
                 ),
-                if (!scroll)
+                if (!scroll && !reel)
                   rail([
                     for (final n in [1080, 2160])
                       ChoiceChip(
@@ -160,24 +177,76 @@ class _Preview extends State<Preview> {
                         },
                       ),
                   ]),
-                SwitchListTile(
-                  title: const Text('Scrolling MP4'),
-                  subtitle: Text(
-                    scroll
-                        ? 'Silent · 2 seconds per slide'
-                        : 'Video slides use 1080 px MP4',
-                  ),
-                  value: scroll,
-                  onChanged: (v) {
-                    scroll = v;
-                    generate();
-                  },
-                ),
+                rail([
+                  for (final mode in [
+                    'Slides',
+                    'Scrolling MP4',
+                    'Vertical reel',
+                  ])
+                    ChoiceChip(
+                      label: Text(mode),
+                      selected:
+                          mode ==
+                          (reel
+                              ? 'Vertical reel'
+                              : scroll
+                              ? 'Scrolling MP4'
+                              : 'Slides'),
+                      onSelected: (v) {
+                        if (!v) return;
+                        scroll = mode == 'Scrolling MP4';
+                        reel = mode == 'Vertical reel';
+                        generate();
+                      },
+                    ),
+                ]),
+                if (reel)
+                  rail([
+                    const Text('Silent · '),
+                    DropdownButton<int>(
+                      value: seconds,
+                      items: [
+                        for (int i = 1; i <= 5; i++)
+                          DropdownMenuItem(
+                            value: i,
+                            child: Text('$i s / slide'),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          seconds = v;
+                          generate();
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 16),
+                    DropdownButton<bool>(
+                      value: dissolve,
+                      items: const [
+                        DropdownMenuItem(value: false, child: Text('Slide')),
+                        DropdownMenuItem(value: true, child: Text('Dissolve')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          dissolve = v;
+                          generate();
+                        }
+                      },
+                    ),
+                  ])
+                else if (scroll)
+                  const Text('Silent · 2 seconds per slide'),
                 if (files.isNotEmpty)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    alignment: WrapAlignment.center,
                     children: [
-                      tool(Icons.save_alt, 'Save all', save),
+                      FilledButton.icon(
+                        onPressed: save,
+                        icon: const Icon(Icons.save_alt, size: 19),
+                        label: const Text('Save all'),
+                      ),
                       tool(
                         Icons.ios_share,
                         'Share',

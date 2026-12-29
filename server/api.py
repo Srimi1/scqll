@@ -397,7 +397,7 @@ def oauth(state: str, code: str, db: Session = DB):
         json.dumps([str(info["user_id"]), long.json()["access_token"]]).encode()
     ).decode()
     db.commit()
-    return "Connected. Return to FlowFrame."
+    return "Connected. Return to Rollfold."
 
 
 @app.delete("/v1/instagram")

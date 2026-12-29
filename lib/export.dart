@@ -77,6 +77,9 @@ class Exporter {
     String format,
     void Function(int) progress, {
     bool scroll = false,
+    bool reel = false,
+    int seconds = 2,
+    bool dissolve = false,
     int? only,
   }) async {
     final cache = await getTemporaryDirectory();
@@ -115,8 +118,14 @@ class Exporter {
         progress(outputs.length);
         if (only != null) break;
       }
-      if (scroll) {
-        final film = await scrolling(outputs, root);
+      if (scroll || reel) {
+        final film = await scrolling(
+          outputs,
+          root,
+          vertical: reel,
+          seconds: seconds,
+          dissolve: dissolve,
+        );
         await for (final entry in root.list()) {
           if (entry.path != film.path) await entry.delete();
         }
@@ -137,12 +146,20 @@ class Exporter {
     double length = doc.layers
         .where((l) => l.kind == 'video')
         .fold(0.0, (longest, l) => math.max(longest, l.stop - l.start));
-    Future<void> flatten() async {
-      if (stream != 0 && pieces.isEmpty) return;
+    final background = doc.canvasPaper.attach([]);
+    Future<void> flatten({bool last = false}) async {
+      if (stream != 0 &&
+          pieces.isEmpty &&
+          (!last || doc.canvasPaper.scraps.isEmpty)) {
+        return;
+      }
       final file = File('${work.path}/$stream.png');
       await writeImage(
         await pool.tile(
-          doc.edit(layers: pieces),
+          doc.edit(
+            layers: pieces,
+            canvasPaper: last ? doc.canvasPaper : background,
+          ),
           index,
           1080,
           background: stream == 0,
@@ -215,7 +232,7 @@ class Exporter {
         }
         stream++;
       }
-      await flatten();
+      await flatten(last: true);
       if (audio.isNotEmpty) {
         filters.add(
           '${audio.join()}amix=inputs=${audio.length}:normalize=0[sound]',
@@ -238,9 +255,16 @@ class Exporter {
     }
   }
 
-  Future<File> scrolling(List<File> files, Directory root) async {
+  Future<File> scrolling(
+    List<File> files,
+    Directory root, {
+    bool vertical = false,
+    int seconds = 2,
+    bool dissolve = false,
+  }) async {
+    if (seconds < 1 || seconds > 5) throw ArgumentError.value(seconds);
     final segments = <String>[];
-    final h = doc.height.round();
+    final h = vertical ? 1920 : doc.height.round();
     for (int i = 0; i < files.length; i++) {
       final part = File('${root.path}/part$i.mp4');
       final args = <String>[];
@@ -250,7 +274,7 @@ class Exporter {
             '-stream_loop',
             '-1',
             '-ss',
-            '${2 * i}',
+            '${seconds * i}',
           ] else ...[
             '-loop',
             '1',
@@ -259,14 +283,25 @@ class Exporter {
           f.path,
         ]);
       }
-      final x = i == files.length - 1 ? '0' : '1080*t/2';
+      final start = seconds - .5;
+      final size = vertical
+          ? 'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x101010'
+          : 'scale=1080:$h';
+      final position = i == files.length - 1
+          ? '0'
+          : vertical
+          ? '1080*max(0\\,(t-$start)*2)'
+          : '1080*t/$seconds';
+      final transition = vertical && dissolve && i < files.length - 1
+          ? "blend=all_expr='A*(1-clip((T-$start)*2,0,1))+B*clip((T-$start)*2,0,1)'"
+          : 'hstack,crop=1080:$h:$position:0';
       await execute([
         ...args,
         '-filter_complex',
-        '[0:v]scale=1080:$h,setsar=1,fps=30[a];[1:v]scale=1080:$h,setsar=1,fps=30[b];[a][b]hstack,crop=1080:$h:$x:0',
+        '[0:v]$size,setsar=1,fps=30,format=yuv420p[a];[1:v]$size,setsar=1,fps=30,format=yuv420p[b];[a][b]$transition',
         '-an',
         '-t',
-        '2',
+        '$seconds',
         ...encoding,
         part.path,
       ]);
@@ -275,7 +310,7 @@ class Exporter {
     final manifest = await File(
       '${root.path}/parts.txt',
     ).writeAsString(segments.join('\n'));
-    final out = File('${root.path}/FlowFrame.mp4');
+    final out = File('${root.path}/Rollfold.mp4');
     await execute([
       '-f',
       'concat',

@@ -1,4 +1,7 @@
-import 'posters.dart';
+import 'paper.dart';
+import 'paper_art.dart';
+import 'fold_settings.dart';
+import 'photo_effects.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +30,8 @@ const palette = [
 typedef Json = Map<String, dynamic>;
 
 class Project {
+  final Paper canvasPaper;
+  final FoldSettings? fold;
   final String id, name, ratio;
   final int slides, bg, end;
   final List<Piece> layers;
@@ -38,6 +43,8 @@ class Project {
     this.slides,
     this.ratio,
     List<Piece> layers, {
+    this.canvasPaper = const Paper(),
+    this.fold,
     this.bg = 0xfffff8e9,
     this.end = 0,
   }) : layers = List.unmodifiable(layers) {
@@ -53,6 +60,8 @@ class Project {
     [],
   );
   Project edit({
+    Paper? canvasPaper,
+    FoldSettings? fold,
     String? name,
     int? slides,
     String? ratio,
@@ -65,11 +74,15 @@ class Project {
     slides ?? this.slides,
     ratio ?? this.ratio,
     layers ?? this.layers,
+    canvasPaper: canvasPaper ?? this.canvasPaper,
+    fold: fold ?? this.fold,
     bg: bg ?? this.bg,
     end: end ?? this.end,
   );
   Json toJson() => {
     'version': 1,
+    if (!canvasPaper.plain) 'canvasPaper': canvasPaper.toJson(),
+    if (fold != null) 'fold': fold!.toJson(),
     'id': id,
     'name': name,
     'slides': slides,
@@ -82,20 +95,44 @@ class Project {
     if (j['version'] != 1) {
       throw const FormatException('Unsupported project version');
     }
-    return Project(
+    final doc = Project(
       j['id'],
       j['name'],
       j['slides'],
       j['ratio'],
       (j['layers'] as List).map((x) => Piece.fromJson(x)).toList(),
+      canvasPaper: Paper.fromJson(j['canvasPaper']),
+      fold: j['fold'] == null ? null : FoldSettings.fromJson(j['fold']),
       bg: j['bg'],
       end: j['end'],
     );
+    final rules = doc.fold;
+    if (rules != null) {
+      if (!lengths(rules).contains(doc.slides) ||
+          doc.layers.length != rules.order.length) {
+        throw const FormatException('Invalid photo count');
+      }
+      for (int i = 0; i < doc.layers.length; i++) {
+        final piece = doc.layers[i];
+        if (piece.kind != 'image' ||
+            piece.path != rules.order[i] ||
+            piece.path.isEmpty ||
+            piece.path.contains('/') ||
+            piece.path.contains('..')) {
+          throw const FormatException('Invalid photo reference');
+        }
+      }
+    }
+    return doc;
   }
   Project moveSlide(int from, int to) {
     final order = List.generate(slides, (i) => i);
     order.insert(to, order.removeAt(from));
     return edit(
+      canvasPaper: canvasPaper.attach([
+        for (final s in canvasPaper.scraps)
+          s.edit({'page': order.indexOf(s.slide(slides))}),
+      ]),
       layers: [
         for (final p in layers)
           p.set(
@@ -109,6 +146,13 @@ class Project {
     if (slides == 1) return this;
     return edit(
       slides: slides - 1,
+      canvasPaper: canvasPaper.attach([
+        for (final s in canvasPaper.scraps)
+          if (s.slide(slides) != index)
+            s.edit({
+              'page': s.slide(slides) - (s.slide(slides) > index ? 1 : 0),
+            }),
+      ]),
       layers: [
         for (final p in layers)
           if (p.home(slides) != index)
@@ -135,6 +179,7 @@ class Piece {
       stop,
       exposure;
   final int color, filter;
+  final PhotoStyle photoStyle;
   final bool locked, fit, loop;
   final List<double> points;
   const Piece({
@@ -156,6 +201,7 @@ class Piece {
     this.dy = 0,
     this.color = 0xff17171c,
     this.filter = 0,
+    this.photoStyle = const PhotoStyle(),
     this.locked = false,
     this.fit = false,
     this.points = const [],
@@ -201,6 +247,8 @@ class Piece {
     'dy': dy,
     'color': color,
     'filter': filter,
+    if (kind == 'image' || !photoStyle.isDefault)
+      'photoStyle': photoStyle.toJson(),
     'locked': locked,
     'fit': fit,
     'points': points,
@@ -231,6 +279,7 @@ class Piece {
       dy: n('dy'),
       color: n('color', 0xff17171c).toInt(),
       filter: j['filter'] ?? 0,
+      photoStyle: PhotoStyle.fromJson(j['photoStyle']),
       locked: j['locked'] ?? false,
       fit: j['fit'] ?? false,
       points: List.unmodifiable(
@@ -266,6 +315,7 @@ class Piece {
     double? exposure,
     int? color,
     int? filter,
+    PhotoStyle? photoStyle,
     bool? locked,
     bool? fit,
     bool? loop,
@@ -288,6 +338,7 @@ class Piece {
     dy: dy ?? this.dy,
     color: color ?? this.color,
     filter: filter ?? this.filter,
+    photoStyle: photoStyle ?? this.photoStyle,
     locked: locked ?? this.locked,
     fit: fit ?? this.fit,
     points: points,
@@ -329,7 +380,50 @@ List<double> tone(int i, double exposure) {
   ];
 }
 
-void drawPiece(Canvas canvas, Piece p, ui.Image? image) {
+void _drawSample(Canvas canvas, Piece piece, Rect frame, ui.Image? atlas) {
+  canvas.clipRect(frame);
+  if (atlas == null) {
+    canvas.drawRect(frame, Paint()..color = Color(piece.color));
+    return;
+  }
+  final width = atlas.width / 4, height = atlas.height / 3;
+  final cell = Rect.fromLTWH(
+    piece.filter % 4 * width,
+    piece.filter ~/ 4 * height,
+    width,
+    height,
+  ).deflate(2);
+  final crop = applyBoxFit(BoxFit.cover, cell.size, frame.size).source;
+  canvas.drawImageRect(
+    atlas,
+    Alignment.center.inscribe(crop, cell),
+    frame,
+    // Bilinear sampling avoids mip levels that blend neighboring cells.
+    Paint()..filterQuality = FilterQuality.low,
+  );
+}
+
+Rect photoDestination(Piece p, ui.Image image, Rect frame) {
+  final scale =
+      (p.fit
+          ? math.min(frame.width / image.width, frame.height / image.height)
+          : math.max(frame.width / image.width, frame.height / image.height)) *
+      p.zoom;
+  final dest = Rect.fromCenter(
+    center: frame.center + Offset(p.dx * frame.width, p.dy * frame.height),
+    width: image.width * scale,
+    height: image.height * scale,
+  );
+  return dest;
+}
+
+void drawPiece(
+  Canvas canvas,
+  Piece p,
+  ui.Image? image, {
+  ui.Image? subject,
+  bool preview = false,
+}) {
   canvas.save();
   canvas.translate(p.box.center.dx, p.box.center.dy);
   canvas.rotate(p.angle);
@@ -352,38 +446,106 @@ void drawPiece(Canvas canvas, Piece p, ui.Image? image) {
     case 'video':
       canvas.clipRect(rect);
       if (image != null) {
-        final scale =
-            (p.fit
-                ? math.min(p.w / image.width, p.h / image.height)
-                : math.max(p.w / image.width, p.h / image.height)) *
-            p.zoom;
-        final dest = Rect.fromCenter(
-          center: rect.center + Offset(p.dx * p.w, p.dy * p.h),
-          width: image.width * scale,
-          height: image.height * scale,
+        final paper = p.photoStyle.paper;
+        late Rect anchor;
+        drawPrint(
+          canvas,
+          rect,
+          paper,
+          paper.seed == 0 ? paperSeed(p.path) : paper.seed,
+          p.fit,
+          (frame) {
+            final dest = photoDestination(p, image, frame);
+            anchor = dest;
+            final plate = p.filter == 0
+                ? 2
+                : p.filter == 2
+                ? 0
+                : p.filter;
+            void draw(ui.Image source, Rect target) => drawStyledPhoto(
+              canvas,
+              source,
+              target,
+              frame,
+              p.photoStyle,
+              baseMatrix: p.filter == 0 && p.exposure == 0
+                  ? null
+                  : tone(plate, p.exposure),
+              preview: preview,
+            );
+            if (subject == null || paper.mode == 'none') {
+              draw(image, dest);
+              return;
+            }
+            if (paper.mode == 'blur') {
+              canvas.saveLayer(
+                frame,
+                Paint()
+                  ..imageFilter = ui.ImageFilter.blur(
+                    sigmaX: math.min(9, paper.depth * 24),
+                    sigmaY: .2,
+                    tileMode: TileMode.clamp,
+                  ),
+              );
+              draw(image, dest);
+              canvas.restore();
+            } else if (paper.mode == 'split') {
+              draw(image, dest);
+            } else {
+              canvas.drawRect(frame, Paint()..color = Color(paper.color));
+            }
+            final target = paper.mode == 'blur'
+                ? dest
+                : dest.shift(
+                    Offset(
+                      frame.width * paper.offsetX,
+                      frame.height * paper.offsetY,
+                    ),
+                  );
+            if (paper.mode != 'blur') {
+              final src = Rect.fromLTWH(
+                0,
+                0,
+                subject.width.toDouble(),
+                subject.height.toDouble(),
+              );
+              final radius = frame.shortestSide * .035 * paper.depth;
+              final pen = Paint()
+                ..colorFilter = const ui.ColorFilter.mode(
+                  Color(0x6b201510),
+                  BlendMode.srcIn,
+                );
+              canvas.drawImageRect(
+                subject,
+                src,
+                target.shift(Offset(radius, radius * 1.6)),
+                pen,
+              );
+              pen.colorFilter = const ui.ColorFilter.mode(
+                Color(0xfffffdf4),
+                BlendMode.srcIn,
+              );
+              if (radius > 0) {
+                for (int i = 0; i < 12; i++) {
+                  canvas.drawImageRect(
+                    subject,
+                    src,
+                    target.shift(Offset.fromDirection(i * math.pi / 6, radius)),
+                    pen,
+                  );
+                }
+              }
+            }
+            anchor = target;
+            draw(subject, target);
+          },
         );
-        final brush = Paint()..filterQuality = FilterQuality.medium;
-        if (p.filter != 0 || p.exposure != 0) {
-          brush.colorFilter = ColorFilter.matrix(
-            tone(
-              p.filter == 0
-                  ? 2
-                  : p.filter == 2
-                  ? 0
-                  : p.filter,
-              p.exposure,
-            ),
-          );
+        for (final item in paper.scraps) {
+          drawScrap(canvas, item.sourceAnchor ? anchor : rect, item);
         }
-        canvas.drawImageRect(
-          image,
-          Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-          dest,
-          brush,
-        );
       }
     case 'sample':
-      paintPoster(canvas, rect, p.filter);
+      if (preview) _drawSample(canvas, p, rect, image);
     case 'slot':
       canvas.clipRect(rect);
       canvas.drawRect(rect, paint);
@@ -398,7 +560,7 @@ void drawPiece(Canvas canvas, Piece p, ui.Image? image) {
           rect.center - delta,
           rect.center + delta,
           Paint()
-            ..color = const Color(0xff34312e)
+            ..color = const Color(0xff333333)
             ..strokeWidth = r * .09,
         );
       }
@@ -481,6 +643,33 @@ void drawPiece(Canvas canvas, Piece p, ui.Image? image) {
   canvas.restore();
 }
 
+void drawCanvasPaper(
+  Canvas c,
+  Project doc,
+  Rect viewport, {
+  required bool foreground,
+}) {
+  final paper = doc.canvasPaper;
+  if (paper.plain) return;
+  Rect slide(int index) => Rect.fromLTWH(index * 1080.0, 0, 1080, doc.height);
+  if (foreground) {
+    // A pinned strip may straddle both sides of a swipe boundary.
+    for (final item in paper.scraps) {
+      final rect = slide(item.slide(doc.slides));
+      if (rect
+          .inflate(rect.shortestSide * item.size * 1.1 + 24)
+          .overlaps(viewport)) {
+        drawScrap(c, rect, item);
+      }
+    }
+    return;
+  }
+  for (int i = 0; i < doc.slides; i++) {
+    final rect = slide(i);
+    if (rect.overlaps(viewport)) drawStock(c, rect, paper, i + 19);
+  }
+}
+
 void paintScene(
   Canvas c,
   Project doc,
@@ -488,6 +677,8 @@ void paintScene(
   Rect viewport, {
   bool background = true,
   bool slots = true,
+  bool preview = false,
+  ui.Image? samples,
 }) {
   if (background) {
     final bg = Paint()..color = Color(doc.bg);
@@ -499,13 +690,21 @@ void paintScene(
       );
     }
     c.drawRect(Rect.fromLTWH(0, 0, doc.width, doc.height), bg);
+    drawCanvasPaper(c, doc, viewport, foreground: false);
   }
   for (final p in doc.layers) {
     if (p.bounds.inflate(12).overlaps(viewport) &&
         (slots || p.kind != 'slot')) {
-      drawPiece(c, p, images[p.path]);
+      drawPiece(
+        c,
+        p,
+        p.kind == 'sample' ? samples : images[p.path],
+        subject: images[p.photoStyle.paper.subject],
+        preview: preview,
+      );
     }
   }
+  drawCanvasPaper(c, doc, viewport, foreground: true);
 }
 
 Future<ui.Image> render(

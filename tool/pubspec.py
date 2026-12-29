@@ -1,7 +1,7 @@
 from fonts import families
 from pathlib import Path
 Path('pubspec.yaml').write_text("""name: flowframe
-description: A local-first carousel studio for iPhone and Android.
+description: A local-first carousel studio for iPhone, Android and Mac.
 version: 0.1.0+1
 publish_to: none
 environment:
@@ -24,6 +24,7 @@ dependencies:
   url_launcher: ^6.3.2
   flutter_secure_storage: ^10.0.0
   http: ^1.5.0
+  file_selector: ^1.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -32,6 +33,9 @@ flutter:
   uses-material-design: true
   assets:
     - assets/u2netp.onnx
+    - assets/studio/rollfold.png
+    - assets/studio/editorial-atlas.jpg
+    - assets/studio/alpine-panorama.jpg
     - LICENSE
 """ + ''.join(f'    - assets/fonts/{f}/OFL.txt\n' for f in families) + '  fonts:\n' + ''.join(f'    - family: {f}\n      fonts:\n        - asset: assets/fonts/{f}/font.ttf\n' for f in families))
 Path('lib/fonts.dart').write_text(f'const fonts = {families};\n')

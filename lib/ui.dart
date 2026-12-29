@@ -1,15 +1,21 @@
 import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'scene.dart';
+import 'studio_theme.dart';
 
-const accent = Color(0xffd4fb61),
-    surface = Color(0xff202125),
-    muted = Color(0xffa6a7aa);
+export 'studio_theme.dart';
+
+AnimationStyle? _motion(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null;
+
 void message(BuildContext context, String text) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text)));
+    ..showSnackBar(
+      SnackBar(content: Text(text)),
+      snackBarAnimationStyle: _motion(context),
+    );
 }
 
 Future<T?> sheet<T>(
@@ -18,9 +24,9 @@ Future<T?> sheet<T>(
   List<Widget> children,
 ) => showModalBottomSheet<T>(
   context: context,
-  backgroundColor: surface,
   isScrollControlled: true,
   showDragHandle: true,
+  sheetAnimationStyle: _motion(context),
   builder: (ctx) => SafeArea(
     child: SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -33,9 +39,9 @@ Future<T?> sheet<T>(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+          Semantics(
+            header: true,
+            child: Text(title, style: StudioType.heading),
           ),
           const SizedBox(height: 18),
           ...children,
@@ -53,6 +59,7 @@ Future<String?> prompt(
   final ctrl = TextEditingController(text: value);
   return showDialog<String>(
     context: context,
+    animationStyle: _motion(context),
     builder: (ctx) => AlertDialog(
       title: Text(title),
       content: TextField(
@@ -82,6 +89,7 @@ Future<String?> prompt(
 Future<bool> confirm(BuildContext context, String title, String detail) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: _motion(context),
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: Text(detail),
@@ -106,16 +114,32 @@ Widget tool(
   bool active = false,
 }) => TextButton(
   onPressed: tap,
-  style: TextButton.styleFrom(
-    foregroundColor: active ? accent : Colors.white,
-    minimumSize: const Size(64, 60),
+  style: ButtonStyle(
+    foregroundColor: WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.disabled)) return muted;
+      return active || states.contains(WidgetState.focused)
+          ? Colors.white
+          : studioText;
+    }),
+    backgroundColor: active && tap != null
+        ? const WidgetStatePropertyAll(Color(0x20ffffff))
+        : null,
+    shape: const WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+      ),
+    ),
+    minimumSize: const WidgetStatePropertyAll(Size(64, 60)),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    ),
   ),
   child: Column(
     mainAxisSize: MainAxisSize.min,
     children: [
       Icon(icon, size: 22),
       const SizedBox(height: 5),
-      Text(title, style: const TextStyle(fontSize: 11)),
+      Text(title, style: StudioType.label),
     ],
   ),
 );
@@ -127,6 +151,7 @@ Widget rail(List<Widget> children) => SingleChildScrollView(
 class Art extends CustomPainter {
   final Project doc;
   final Map<String, ui.Image> images;
+  final ui.Image? samples;
   final int slide;
   final bool guide;
   final Piece? selection;
@@ -134,6 +159,7 @@ class Art extends CustomPainter {
   Art(
     this.doc, {
     this.images = const {},
+    this.samples,
     this.slide = 0,
     this.guide = false,
     this.selection,
@@ -147,7 +173,7 @@ class Art extends CustomPainter {
     c.scale(s);
     c.translate(-slide * 1080.0, 0);
     final rect = Rect.fromLTWH(slide * 1080.0, 0, size.width / s, doc.height);
-    paintScene(c, doc, images, rect);
+    paintScene(c, doc, images, rect, preview: true, samples: samples);
     if (guide) {
       for (int i = 1; i < doc.slides; i++) {
         c.drawLine(
@@ -216,7 +242,8 @@ class Art extends CustomPainter {
         box.topLeft,
         box.topRight,
       ]) {
-        c.drawCircle(corner, 5 / s, Paint()..color = accent);
+        c.drawCircle(corner, 6.5 / s, Paint()..color = Colors.black54);
+        c.drawCircle(corner, 5 / s, Paint()..color = Colors.white);
       }
     }
     c.restore();
@@ -230,17 +257,19 @@ class SlideThumb extends StatelessWidget {
   final Project doc;
   final int slide;
   final Map<String, ui.Image> images;
+  final ui.Image? samples;
   const SlideThumb(
     this.doc, {
     super.key,
     this.slide = 0,
     this.images = const {},
+    this.samples,
   });
   @override
   Widget build(BuildContext context) => AspectRatio(
     aspectRatio: 1080 / doc.height,
     child: CustomPaint(
-      painter: Art(doc, slide: slide, images: images),
+      painter: Art(doc, slide: slide, images: images, samples: samples),
     ),
   );
 }

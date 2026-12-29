@@ -95,13 +95,17 @@ Project preset(int i) {
   final theme = i ~/ 10, variant = i % 10;
   final slides = 2 + variant % 4;
   final doc = Project.blank(slides, '4:5');
-  final bg = palette[[1, 0, 11, 9, 6, 3, 0, 4, 1, 5][theme]];
-  final ink = bg == palette[0] ? palette[1] : palette[0];
+  final dark = (theme + variant).isOdd;
+  final bg = dark ? 0xff171717 : 0xfff4f4f4;
+  final ink = dark ? 0xffffffff : 0xff101010;
+  final placeholders = dark
+      ? const [0xff515151, 0xff696969]
+      : const [0xffd3d3d3, 0xffb5b5b5];
+  var slotIndex = 0;
   final pieces = <Piece>[];
   for (int s = 0; s < slides; s++) {
     final x = s * 1080.0;
     final v = (theme + variant + s) % 5;
-    final accent = palette[2 + (theme + s + variant) % 9];
     void slot(double left, double top, double w, double h, [double angle = 0]) {
       pieces.add(
         Piece(
@@ -110,7 +114,7 @@ Project preset(int i) {
           y: top,
           w: w,
           h: h,
-          color: accent == bg ? palette[11] : accent,
+          color: placeholders[slotIndex++ % placeholders.length],
           angle: angle,
           radius: variant >= 5 ? 96 : 0,
         ),
@@ -230,14 +234,19 @@ Project fromCommunity(Json j) {
   ).edit(name: j['name'], bg: j['bg'], end: j['end'], layers: layers);
 }
 
-Project poster(Project project, int index) => project.edit(
-  layers: [
-    for (int j = 0; j < project.layers.length; j++)
-      project.layers[j].kind == 'slot'
-          ? project.layers[j].set(
-              kind: 'sample',
-              filter: index ~/ 10 + index % 10 * 7 + j,
-            )
-          : project.layers[j],
-  ],
-);
+/// Preview only. Each theme leads with its own portrait. Coprime strides
+/// vary the supporting photos without repeating a cell within a template.
+Project poster(Project project, int index) {
+  final theme = index ~/ 10;
+  final stride = const [5, 7, 11, 1][index % 10 % 4];
+  var slot = 0;
+  return project.edit(
+    layers: [
+      for (final piece in project.layers)
+        if (piece.kind == 'slot')
+          piece.set(kind: 'sample', filter: (theme + slot++ * stride) % 12)
+        else
+          piece,
+    ],
+  );
+}
